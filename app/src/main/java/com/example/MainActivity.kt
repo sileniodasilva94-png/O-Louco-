@@ -311,6 +311,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 lastConnectionStatus = keylessStatus,
                                 onSelectAreaModel = viewModel::selectKeylessAreaModel,
                                 onSelectVoiceEngine = viewModel::selectKeylessVoiceEngine,
+                                onSaveOptionalIntegrations = viewModel::saveOptionalIntegrations,
                                 onTestKeylessConnection = viewModel::testKeylessNetwork,
                                 onTestVoice = {
                                     viewModel.speakText("Sistemas online, ${settings.userTitle}. Todos os motores sem chave do Raphael estão prontos.")

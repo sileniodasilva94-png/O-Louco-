@@ -26,10 +26,12 @@ enum class AiProviderType(val displayName: String) {
 }
 
 enum class KeylessVoiceEngine(val label: String, val subtitle: String) {
-    STREAMELEMENTS_PT_PT("StreamElements • Cristiano (PT-PT)", "Voz masculina natural sem chave"),
-    STREAMELEMENTS_PT_BR("StreamElements • Ricardo (PT-BR)", "Voz masculina brasileira sem chave"),
+    STREAMELEMENTS_PT_BR("StreamElements • Ricardo (PT-BR)", "Voz masculina natural sem chave"),
+    STREAMELEMENTS_PT_PT("StreamElements • Cristiano (PT-PT)", "Voz masculina europeia sem chave"),
     STREAMELEMENTS_VITORIA("StreamElements • Vitória (PT-BR)", "Voz feminina clara sem chave"),
     GOOGLE_TRANSLATE_TTS("Google Translate TTS (PT)", "Pronúncia nítida sem chave"),
+    EDGE_TTS_SERVER("Edge-TTS (Servidor Próprio)", "Voz neural grátis ilimitada via URL"),
+    ELEVENLABS("ElevenLabs (Opcional • Chave)", "Qualidade premium (cota grátis mensal)"),
     ANDROID_LOCAL("Voz Local Android (Offline)", "Instantânea sem internet")
 }
 
@@ -71,6 +73,10 @@ data class RaphaelSettings(
     val thirdPartyEndpoint: String = "",
     val thirdPartyApiKey: String = "",
     val thirdPartyModel: String = "",
+    val ollamaBaseUrl: String = "",
+    val ollamaModel: String = "llama3.2",
+    val elevenLabsApiKey: String = "",
+    val elevenLabsVoiceId: String = "pNInz6obpgDQGcFmaJgB",
     val neuralTtsEnabled: Boolean = false,
     val ttsApiEndpoint: String = "",
     val ttsApiKey: String = "",
@@ -118,6 +124,10 @@ class RaphaelConfig(private val context: Context) {
         val THIRD_PARTY_ENDPOINT = stringPreferencesKey("third_party_endpoint")
         val THIRD_PARTY_KEY = stringPreferencesKey("third_party_api_key")
         val THIRD_PARTY_MODEL = stringPreferencesKey("third_party_model")
+        val OLLAMA_BASE_URL = stringPreferencesKey("ollama_base_url")
+        val OLLAMA_MODEL = stringPreferencesKey("ollama_model")
+        val ELEVENLABS_API_KEY = stringPreferencesKey("elevenlabs_api_key")
+        val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
         val NEURAL_TTS_ENABLED = booleanPreferencesKey("neural_tts_enabled")
         val TTS_API_ENDPOINT = stringPreferencesKey("tts_api_endpoint")
         val TTS_API_KEY = stringPreferencesKey("tts_api_key")
@@ -170,6 +180,10 @@ class RaphaelConfig(private val context: Context) {
             thirdPartyEndpoint = prefs[Keys.THIRD_PARTY_ENDPOINT] ?: "",
             thirdPartyApiKey = prefs[Keys.THIRD_PARTY_KEY] ?: "",
             thirdPartyModel = prefs[Keys.THIRD_PARTY_MODEL] ?: "",
+            ollamaBaseUrl = prefs[Keys.OLLAMA_BASE_URL] ?: "",
+            ollamaModel = prefs[Keys.OLLAMA_MODEL] ?: "llama3.2",
+            elevenLabsApiKey = prefs[Keys.ELEVENLABS_API_KEY] ?: "",
+            elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "pNInz6obpgDQGcFmaJgB",
             neuralTtsEnabled = prefs[Keys.NEURAL_TTS_ENABLED] ?: false,
             ttsApiEndpoint = prefs[Keys.TTS_API_ENDPOINT] ?: "",
             ttsApiKey = prefs[Keys.TTS_API_KEY] ?: "",
@@ -224,6 +238,10 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.THIRD_PARTY_ENDPOINT] = updated.thirdPartyEndpoint.trim()
             prefs[Keys.THIRD_PARTY_KEY] = updated.thirdPartyApiKey.trim()
             prefs[Keys.THIRD_PARTY_MODEL] = updated.thirdPartyModel.trim()
+            prefs[Keys.OLLAMA_BASE_URL] = updated.ollamaBaseUrl.trim()
+            prefs[Keys.OLLAMA_MODEL] = updated.ollamaModel.trim().ifBlank { "llama3.2" }
+            prefs[Keys.ELEVENLABS_API_KEY] = updated.elevenLabsApiKey.trim()
+            prefs[Keys.ELEVENLABS_VOICE_ID] = updated.elevenLabsVoiceId.trim().ifBlank { "pNInz6obpgDQGcFmaJgB" }
             prefs[Keys.NEURAL_TTS_ENABLED] = updated.neuralTtsEnabled
             prefs[Keys.TTS_API_ENDPOINT] = updated.ttsApiEndpoint.trim()
             prefs[Keys.TTS_API_KEY] = updated.ttsApiKey.trim()

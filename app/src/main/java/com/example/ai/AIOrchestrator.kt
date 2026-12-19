@@ -536,6 +536,12 @@ class AIOrchestrator(
         settings: RaphaelSettings,
         primary: AiProvider
     ): AiImageResult {
+        // Optional Hugging Face token -> FLUX.1-schnell
+        if (settings.huggingFaceApiKey.isNotBlank()) {
+            val hf = KeylessAiEngines.generateHuggingFaceImage(appContext, httpClient, settings.huggingFaceApiKey, prompt)
+            if (hf.success && hf.imageUrl != null) return hf
+        }
+
         val primaryImgModel = settings.imageModelPrimary.ifBlank { "flux" }
         val secondaryImgModel = if (primaryImgModel == "flux") "turbo" else "flux"
 
@@ -805,6 +811,30 @@ class AIOrchestrator(
         history: List<Pair<String, String>>,
         settings: RaphaelSettings
     ): AiTextResult {
+        var lastError: AiTextResult? = null
+
+        // 0. If user optionally plugged in Ollama / Gemini / Groq / OpenRouter, prioritize them first!
+        if (settings.ollamaBaseUrl.isNotBlank()) {
+            val ollamaRes = KeylessAiEngines.generateOllamaText(
+                httpClient, settings.ollamaBaseUrl, settings.ollamaModel, systemPrompt, userPrompt, history
+            )
+            if (ollamaRes.success) return ollamaRes
+            lastError = ollamaRes
+        }
+        val optionalProviders = listOfNotNull(
+            if (geminiRestProvider.isConfigured(settings)) geminiRestProvider else null,
+            if (groqProvider.isConfigured(settings)) groqProvider else null,
+            if (openRouterProvider.isConfigured(settings)) openRouterProvider else null,
+            if (mistralProvider.isConfigured(settings)) mistralProvider else null,
+            if (huggingFaceProvider.isConfigured(settings)) huggingFaceProvider else null
+        )
+        for (opt in optionalProviders) {
+            val res = opt.generateText(systemPrompt, userPrompt, history, settings)
+            if (res.success) return res
+            lastError = res
+        }
+
+        // 1. Keyless Pollinations multi-model failover chain (works with ZERO keys!)
         val models = when (agent) {
             RaphaelAgent.PROGRAMACAO -> listOf(settings.codeModelPrimary, "qwen-coder", "openai", "mistral")
             RaphaelAgent.PESQUISA -> listOf(settings.researchModelPrimary, "openai", "mistral", "llama")
@@ -812,7 +842,6 @@ class AIOrchestrator(
             else -> listOf(settings.chatModelPrimary, "openai", "mistral", "llama", "deepseek")
         }.map { it.trim().ifBlank { "openai" } }.distinct()
 
-        var lastError: AiTextResult? = null
         for (model in models) {
             val res = KeylessAiEngines.generatePollinationsText(httpClient, model, systemPrompt, userPrompt, history)
             if (res.success) return res

@@ -266,6 +266,73 @@ object KeylessAiEngines {
             }
         }.getOrNull()
     }
+
+    suspend fun generateHuggingFaceImage(
+        context: Context,
+        client: OkHttpClient,
+        apiKey: String,
+        prompt: String
+    ): AiImageResult = withContext(Dispatchers.IO) {
+        val label = "Hugging Face (FLUX.1-schnell)"
+        if (apiKey.isBlank()) return@withContext AiImageResult(false, null, "Sem token HF", label)
+        try {
+            val payload = JSONObject().put("inputs", prompt.trim().take(350)).toString()
+            val req = Request.Builder()
+                .url("https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell")
+                .addHeader("Authorization", "Bearer ${apiKey.trim()}")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val ct = resp.header("Content-Type").orEmpty()
+                val bytes = resp.body?.bytes()
+                if (resp.isSuccessful && bytes != null && bytes.isNotEmpty() && ct.startsWith("image/")) {
+                    val dir = File(context.filesDir, "generated_images").apply { mkdirs() }
+                    val ext = if (ct.contains("png")) "png" else "jpg"
+                    val out = File(dir, "raphael_hf_${System.currentTimeMillis()}.$ext")
+                    FileOutputStream(out).use { it.write(bytes) }
+                    AiImageResult(true, Uri.fromFile(out).toString(), "Imagem real gerada via $label", label)
+                } else {
+                    AiImageResult(false, null, "HTTP ${resp.code}", label)
+                }
+            }
+        } catch (e: Exception) {
+            AiImageResult(false, null, "Erro HF", label, errorMessage = e.localizedMessage)
+        }
+    }
+
+    suspend fun generateOllamaText(
+        client: OkHttpClient,
+        baseUrl: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        history: List<Pair<String, String>>
+    ): AiTextResult = withContext(Dispatchers.IO) {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+        val label = "Ollama ($model)"
+        if (!cleanBase.startsWith("https://")) {
+            return@withContext AiTextResult(false, "", label, errorMessage = "Use túnel HTTPS (ex: Tailscale/Cloudflare) para ligar ao Ollama.")
+        }
+        val endpoint = if (cleanBase.endsWith("/chat/completions")) cleanBase else "$cleanBase/v1/chat/completions"
+        try {
+            val messages = JSONArray().apply {
+                put(JSONObject().put("role", "system").put("content", systemPrompt))
+                history.takeLast(6).forEach { (role, c) ->
+                    if (c.isNotBlank()) put(JSONObject().put("role", if (role == "USER") "user" else "assistant").put("content", c))
+                }
+                put(JSONObject().put("role", "user").put("content", userPrompt))
+            }
+            val body = JSONObject().put("model", model.ifBlank { "llama3.2" }).put("messages", messages).toString()
+            val req = Request.Builder().url(endpoint).post(body.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+            client.newCall(req).execute().use { resp ->
+                val text = if (resp.isSuccessful) parseOpenAiMessage(resp.body?.string().orEmpty()) else ""
+                if (text.isNotBlank()) AiTextResult(true, text, label)
+                else AiTextResult(false, "", label, errorMessage = "HTTP ${resp.code}")
+            }
+        } catch (e: Exception) {
+            AiTextResult(false, "", label, errorMessage = e.localizedMessage)
+        }
+    }
 }
 
 /**

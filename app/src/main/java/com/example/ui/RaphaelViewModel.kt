@@ -706,4 +706,33 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             }
         }
     }
+
+    fun saveOptionalIntegrations(
+        geminiKey: String,
+        groqKey: String,
+        openRouterKey: String,
+        ollamaUrl: String,
+        ollamaModel: String,
+        huggingFaceKey: String,
+        edgeTtsUrl: String,
+        elevenKey: String,
+        elevenVoiceId: String
+    ) {
+        viewModelScope.launch {
+            config.updateSettings {
+                it.copy(
+                    geminiApiKey = geminiKey.trim(),
+                    groqApiKey = groqKey.trim(),
+                    openRouterApiKey = openRouterKey.trim(),
+                    ollamaBaseUrl = ollamaUrl.trim(),
+                    ollamaModel = ollamaModel.trim().ifBlank { "llama3.2" },
+                    huggingFaceApiKey = huggingFaceKey.trim(),
+                    ttsApiEndpoint = edgeTtsUrl.trim(),
+                    elevenLabsApiKey = elevenKey.trim(),
+                    elevenLabsVoiceId = elevenVoiceId.trim().ifBlank { "pNInz6obpgDQGcFmaJgB" }
+                )
+            }
+            _statusToast.value = "Integrações opcionais guardadas e ligadas ao Raphael!"
+        }
+    }
 }

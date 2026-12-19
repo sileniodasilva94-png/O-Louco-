@@ -640,14 +640,18 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 return@launch
             }
 
-            // 1. Keyless Cloud Natural Portuguese Voices (StreamElements Ricardo/Cristiano/Vitoria -> Google Translate TTS)
-            // Automatically falls back to instant local Android HD Portuguese voice if offline or rate-limited!
+            // 1. Optional Edge-TTS Server or ElevenLabs (when explicitly selected & configured),
+            //    or Keyless Cloud Natural Portuguese Voices (StreamElements / Google Translate TTS),
+            //    ALWAYS falling back instantly to local Android HD Portuguese voice if anything fails!
             val selectedEngine = settings.keylessVoiceEngine
             if (selectedEngine != KeylessVoiceEngine.ANDROID_LOCAL && isNetworkAvailable()) {
                 val cloudId = "raphael_cloud_${System.currentTimeMillis()}"
                 lastUtteranceId = cloudId
                 val fallbackOrder = buildList {
                     add(selectedEngine)
+                    if (selectedEngine == KeylessVoiceEngine.ELEVENLABS || selectedEngine == KeylessVoiceEngine.EDGE_TTS_SERVER) {
+                        add(KeylessVoiceEngine.STREAMELEMENTS_PT_BR)
+                    }
                     if (selectedEngine != KeylessVoiceEngine.GOOGLE_TRANSLATE_TTS) {
                         add(KeylessVoiceEngine.GOOGLE_TRANSLATE_TTS)
                     }
@@ -658,14 +662,19 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                         KeylessVoiceEngine.STREAMELEMENTS_PT_PT -> "Cristiano (PT-PT)"
                         KeylessVoiceEngine.STREAMELEMENTS_PT_BR -> "Ricardo (PT-BR)"
                         KeylessVoiceEngine.STREAMELEMENTS_VITORIA -> "Vitória (PT-BR)"
+                        KeylessVoiceEngine.EDGE_TTS_SERVER -> "Edge-TTS"
+                        KeylessVoiceEngine.ELEVENLABS -> "ElevenLabs"
                         else -> "Google TTS (PT)"
                     }
                     RaphaelVoiceBus.update {
-                        it.copy(phase = HologramPhase.SPEAKING, statusExplanation = "A preparar voz natural ($label)...")
+                        it.copy(phase = HologramPhase.SPEAKING, statusExplanation = "A preparar voz ($label)...")
                     }
-                    if (tryPlayKeylessCloudVoice(cleanSpeechText, engineOption, cloudId, settings)) {
-                        return@launch
+                    val ok = when (engineOption) {
+                        KeylessVoiceEngine.ELEVENLABS -> tryPlayElevenLabs(cleanSpeechText, settings, cloudId)
+                        KeylessVoiceEngine.EDGE_TTS_SERVER -> tryPlayNeuralTts(cleanSpeechText, settings.copy(neuralTtsEnabled = true), cloudId)
+                        else -> tryPlayKeylessCloudVoice(cleanSpeechText, engineOption, cloudId, settings)
                     }
+                    if (ok) return@launch
                 }
             }
 
@@ -779,6 +788,83 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private suspend fun tryPlayElevenLabs(
+        text: String,
+        settings: RaphaelSettings,
+        uttId: String
+    ): Boolean {
+        val apiKey = settings.elevenLabsApiKey.trim()
+        val voiceId = settings.elevenLabsVoiceId.trim().ifBlank { "pNInz6obpgDQGcFmaJgB" }
+        if (apiKey.isEmpty()) return false
+        val snippet = text.take(450).trim()
+        if (snippet.isBlank()) return false
+
+        val audioFile = withContext(Dispatchers.IO) {
+            runCatching {
+                val payload = JSONObject().apply {
+                    put("text", snippet)
+                    put("model_id", "eleven_multilingual_v2")
+                }.toString()
+                val req = Request.Builder()
+                    .url("https://api.elevenlabs.io/v1/text-to-speech/$voiceId")
+                    .addHeader("xi-api-key", apiKey)
+                    .addHeader("Accept", "audio/mpeg")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                ttsHttpClient.newCall(req).execute().use { resp ->
+                    val bytes = resp.body?.bytes()
+                    if (!resp.isSuccessful || bytes == null || bytes.size < 512) return@runCatching null
+                    val dir = File(cacheDir, "tts").apply { mkdirs() }
+                    val file = File(dir, "eleven_${System.currentTimeMillis()}.mp3")
+                    FileOutputStream(file).use { it.write(bytes) }
+                    file
+                }
+            }.getOrNull()
+        } ?: return false
+
+        if (uttId != lastUtteranceId) {
+            runCatching { audioFile.delete() }
+            return true
+        }
+
+        return runCatching {
+            releaseRobotPlayer()
+            robotPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(audioFile.absolutePath)
+                setOnCompletionListener { mp ->
+                    runCatching { mp.release() }
+                    if (robotPlayer === mp) robotPlayer = null
+                    runCatching { audioFile.delete() }
+                    if (uttId == lastUtteranceId) finishSpeakingAndResume()
+                }
+                setOnErrorListener { mp, _, _ ->
+                    runCatching { mp.release() }
+                    if (robotPlayer === mp) robotPlayer = null
+                    runCatching { audioFile.delete() }
+                    if (uttId == lastUtteranceId) {
+                        speakPlainFallbackRobotic(snippet, settings.voicePitch, settings.voiceRate)
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            RaphaelVoiceBus.update {
+                it.copy(phase = HologramPhase.SPEAKING, statusExplanation = "RAPHAEL a falar (ElevenLabs)...")
+            }
+            true
+        }.getOrElse {
+            runCatching { audioFile.delete() }
+            false
+        }
+    }
+
     private suspend fun tryPlayKeylessCloudVoice(
         text: String,
         engineOption: KeylessVoiceEngine,
@@ -800,7 +886,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 val tl = if (settings.languageTag == "pt-PT") "pt-PT" else "pt-BR"
                 "https://translate.google.com/translate_tts?ie=UTF-8&q=$encoded&tl=$tl&client=tw-ob"
             }
-            KeylessVoiceEngine.ANDROID_LOCAL -> return false
+            else -> return false
         }
 
         val audioFile = withContext(Dispatchers.IO) {

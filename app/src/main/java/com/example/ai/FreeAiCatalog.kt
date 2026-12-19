@@ -1,27 +1,28 @@
 package com.example.ai
 
 /**
- * Pure KEYLESS AI architecture catalog: every functional area of RAPHAEL AI 1988004
- * has at least 2 real engines/sources assigned with ZERO API keys required.
+ * Unified AI Catalog combining:
+ *  - Pure ZERO-KEY engines active out of the box (Pollinations, AI Horde, Wikipedia, DuckDuckGo, MyMemory, StreamElements, Google Translate TTS, Android Local)
+ *  - Optional power integrations requested by the user (Google AI Studio Gemini, Groq, OpenRouter, Ollama Local, Hugging Face, Kling, Luma, Runway, Suno, Udio, Edge-TTS, ElevenLabs)
  */
 enum class KeylessArea(val label: String, val badge: String, val summary: String) {
-    TODAS("Todas", "MULTI-IA", "Todos os motores sem chave ligados ao Raphael"),
-    CONVERSA("Conversa", "4 MOTORES", "Pollinations multi-modelo com troca automática se um ficar lento"),
-    IMAGEM("Imagens", "3 MOTORES", "Pollinations Flux + Turbo + rede comunitária AI Horde"),
-    PESQUISA("Pesquisa", "3 FONTES", "Wikipédia + DuckDuckGo + Pollinations Search com imagens reais"),
-    CODIGO("Código", "2 MOTORES", "Qwen-Coder e OpenAI via Pollinations sem chave"),
-    ESCRITA("Escrita & PDF", "3 MOTORES", "Pollinations OpenAI + Mistral + gerador PDF A4 offline"),
-    TRADUCAO("Tradução", "2 MOTORES", "MyMemory API gratuita + Pollinations multilíngue"),
-    MUSICA("Música", "3 OPÇÕES", "Letras/acordes internos + Boppy e Riffusion sem login"),
-    VIDEO("Vídeo", "3 OPÇÕES", "Roteiro + storyboard Flux/AI Horde + portais web sem login"),
-    VOZ("Voz", "3 MOTORES", "StreamElements Neural + Google Translate TTS + Android offline")
+    TODAS("Todas", "COMPLETO", "Todos os motores prontos (sem chave) e integrações opcionais"),
+    CONVERSA("Conversa", "8 OPÇÕES", "Pollinations sem chave + Gemini, Groq, OpenRouter e Ollama"),
+    IMAGEM("Imagens", "3 MOTORES", "Pollinations Flux/Turbo (sem chave) + AI Horde + Hugging Face"),
+    PESQUISA("Pesquisa", "3 FONTES", "Wikipédia (com imagens) + DuckDuckGo + Pollinations"),
+    CODIGO("Código", "2+ MOTORES", "Qwen-Coder, OpenAI (sem chave) e chaves opcionais"),
+    ESCRITA("Escrita & PDF", "3 MOTORES", "Pollinations OpenAI + Mistral + PDF A4 offline"),
+    TRADUCAO("Tradução", "2 MOTORES", "MyMemory API gratuita + Pollinations contextual"),
+    MUSICA("Música", "4 OPÇÕES", "Letras/acordes internos + Suno, Udio, Boppy e Riffusion"),
+    VIDEO("Vídeo", "5 OPÇÕES", "Roteiro + storyboard Flux + Kling, Luma, Runway e Hugging Face"),
+    VOZ("Voz", "5 MOTORES", "StreamElements + Google TTS + Android + Edge-TTS + ElevenLabs")
 }
 
 data class KeylessEngineEntry(
     val id: String,
     val area: KeylessArea,
     val name: String,
-    val roleLabel: String, // e.g. "PRINCIPAL • INTEGRADA" or "RESERVA • INTEGRADA" or "WEB SEM LOGIN"
+    val roleLabel: String,
     val description: String,
     val isBuiltIn: Boolean,
     val externalUrl: String? = null,
@@ -31,60 +32,96 @@ data class KeylessEngineEntry(
 object FreeAiCatalog {
 
     val engines: List<KeylessEngineEntry> = listOf(
-        // CONVERSA (4 real keyless models)
+        // 1. CONVERSA E TEXTO (Keyless first + requested optional engines)
         KeylessEngineEntry(
             id = "chat_openai",
             area = KeylessArea.CONVERSA,
-            name = "Pollinations AI • OpenAI",
-            roleLabel = "1º PRINCIPAL • SEM CHAVE",
-            description = "Motor principal de conversa em português ligado ao cérebro do Raphael.",
+            name = "Pollinations.ai • OpenAI",
+            roleLabel = "1º ATIVO • SEM CHAVE",
+            description = "Funciona imediatamente sem API key e sem login no chat principal.",
             isBuiltIn = true,
             selectableModelId = "openai"
         ),
         KeylessEngineEntry(
             id = "chat_mistral",
             area = KeylessArea.CONVERSA,
-            name = "Pollinations AI • Mistral",
+            name = "Pollinations.ai • Mistral",
             roleLabel = "2º RESERVA • SEM CHAVE",
-            description = "Assume automaticamente se o motor principal demorar ou atingir limite.",
+            description = "Assume automaticamente se o principal ficar ocupado.",
             isBuiltIn = true,
             selectableModelId = "mistral"
         ),
         KeylessEngineEntry(
             id = "chat_llama",
             area = KeylessArea.CONVERSA,
-            name = "Pollinations AI • Llama",
+            name = "Pollinations.ai • Llama",
             roleLabel = "3º RESERVA • SEM CHAVE",
-            description = "Modelo rápido open-source ideal para respostas diretas em telemóveis 32-bit.",
+            description = "Modelo rápido open-source ideal para telemóveis 32-bit.",
             isBuiltIn = true,
             selectableModelId = "llama"
         ),
         KeylessEngineEntry(
             id = "chat_deepseek",
             area = KeylessArea.CONVERSA,
-            name = "Pollinations AI • DeepSeek",
+            name = "Pollinations.ai • DeepSeek",
             roleLabel = "4º RESERVA • SEM CHAVE",
-            description = "Focado em raciocínio lógico e explicações detalhadas sem API key.",
+            description = "Focado em raciocínio lógico e respostas estruturadas.",
             isBuiltIn = true,
             selectableModelId = "deepseek"
         ),
+        KeylessEngineEntry(
+            id = "chat_gemini_opt",
+            area = KeylessArea.CONVERSA,
+            name = "Google AI Studio (Gemini)",
+            roleLabel = "OPCIONAL • CHAVE GRÁTIS",
+            description = "Camada gratuita excelente para texto, imagem e visão. Configure abaixo se quiser usar.",
+            isBuiltIn = true,
+            externalUrl = "https://aistudio.google.com/apikey"
+        ),
+        KeylessEngineEntry(
+            id = "chat_groq_opt",
+            area = KeylessArea.CONVERSA,
+            name = "Groq (Llama 3.3 Ultra-Rápido)",
+            roleLabel = "OPCIONAL • CHAVE GRÁTIS",
+            description = "Velocidade absurda nas respostas com Llama 3 e modelos abertos.",
+            isBuiltIn = true,
+            externalUrl = "https://console.groq.com/keys"
+        ),
+        KeylessEngineEntry(
+            id = "chat_openrouter_opt",
+            area = KeylessArea.CONVERSA,
+            name = "OpenRouter (Modelos :free)",
+            roleLabel = "OPCIONAL • CHAVE GRÁTIS",
+            description = "Vários modelos gratuitos numa só chave sem mudar o código.",
+            isBuiltIn = true,
+            externalUrl = "https://openrouter.ai/keys"
+        ),
+        KeylessEngineEntry(
+            id = "chat_ollama_opt",
+            area = KeylessArea.CONVERSA,
+            name = "Ollama (Local no PC)",
+            roleLabel = "OPCIONAL • 100% GRÁTIS",
+            description = "Roda Llama e Gemma no seu computador via túnel HTTPS sem gastar internet nem créditos.",
+            isBuiltIn = true,
+            externalUrl = "https://ollama.com"
+        ),
 
-        // IMAGENS (3 real keyless engines)
+        // 2. CRIAÇÃO DE IMAGENS
         KeylessEngineEntry(
             id = "img_flux",
             area = KeylessArea.IMAGEM,
-            name = "Pollinations AI • Flux",
-            roleLabel = "1º PRINCIPAL • SEM CHAVE",
-            description = "Gera imagens realistas e arte digital em alta nitidez sem precisar de chave.",
+            name = "Pollinations.ai • Flux",
+            roleLabel = "1º ATIVO • SEM CHAVE",
+            description = "Totalmente gratuito e sem chave para gerar imagens realistas e arte digital.",
             isBuiltIn = true,
             selectableModelId = "flux"
         ),
         KeylessEngineEntry(
             id = "img_turbo",
             area = KeylessArea.IMAGEM,
-            name = "Pollinations AI • Turbo",
+            name = "Pollinations.ai • Turbo",
             roleLabel = "2º RÁPIDA • SEM CHAVE",
-            description = "Geração mais leve e rápida quando o Flux está congestionado.",
+            description = "Fallback ultrarrápido sem chave quando o Flux está cheio.",
             isBuiltIn = true,
             selectableModelId = "turbo"
         ),
@@ -93,18 +130,27 @@ object FreeAiCatalog {
             area = KeylessArea.IMAGEM,
             name = "AI Horde • SDXL (Anónimo)",
             roleLabel = "3º RESERVA • SEM CHAVE",
-            description = "Cluster aberto de GPUs voluntárias (acesso anónimo 0000000000). Ótimo fallback gratuito.",
+            description = "Cluster comunitário aberto de GPUs sem registo nem chave.",
             isBuiltIn = true,
             externalUrl = "https://aihorde.net"
         ),
+        KeylessEngineEntry(
+            id = "img_hf",
+            area = KeylessArea.IMAGEM,
+            name = "Hugging Face (FLUX / SD)",
+            roleLabel = "OPCIONAL • TOKEN GRÁTIS",
+            description = "Acesso gratuito com limite a Flux e Stable Diffusion pela Inference API.",
+            isBuiltIn = true,
+            externalUrl = "https://huggingface.co/settings/tokens"
+        ),
 
-        // PESQUISA (3 real keyless sources + reference images)
+        // 3. PESQUISA E SITES
         KeylessEngineEntry(
             id = "search_wiki",
             area = KeylessArea.PESQUISA,
             name = "Wikipédia PT/EN API",
-            roleLabel = "1º PRINCIPAL • COM IMAGENS",
-            description = "Busca factos verificados, links oficiais e fotos reais de referência automaticamente.",
+            roleLabel = "1º ATIVO • COM IMAGENS",
+            description = "Factos verificados, links oficiais e imagem real de referência.",
             isBuiltIn = true,
             externalUrl = "https://pt.wikipedia.org"
         ),
@@ -113,54 +159,54 @@ object FreeAiCatalog {
             area = KeylessArea.PESQUISA,
             name = "DuckDuckGo Instant API",
             roleLabel = "2º RESERVA • SEM CHAVE",
-            description = "Complementa a pesquisa com resumos diretos, links e imagens sem rastreamento.",
+            description = "Resumos rápidos, links e imagens sem rastreamento.",
             isBuiltIn = true,
             externalUrl = "https://duckduckgo.com"
         ),
         KeylessEngineEntry(
             id = "search_poll",
             area = KeylessArea.PESQUISA,
-            name = "Pollinations AI • Síntese Web",
+            name = "Pollinations.ai • Síntese",
             roleLabel = "3º SÍNTESE • SEM CHAVE",
-            description = "Compara e resume as fontes encontradas online em português claro.",
+            description = "Compara e resume as fontes encontradas online em português.",
             isBuiltIn = true
         ),
 
-        // CÓDIGO (2 real keyless engines)
+        // 4. PROGRAMAÇÃO
         KeylessEngineEntry(
             id = "code_qwen",
             area = KeylessArea.CODIGO,
-            name = "Pollinations AI • Qwen-Coder",
-            roleLabel = "1º PRINCIPAL • SEM CHAVE",
-            description = "Especializado em Kotlin, Android, Python, HTML, JavaScript e correção de bugs.",
+            name = "Pollinations.ai • Qwen-Coder",
+            roleLabel = "1º ATIVO • SEM CHAVE",
+            description = "Especializado em Kotlin, Android, Python, HTML, JS e correção de erros.",
             isBuiltIn = true,
             selectableModelId = "qwen-coder"
         ),
         KeylessEngineEntry(
             id = "code_openai",
             area = KeylessArea.CODIGO,
-            name = "Pollinations AI • OpenAI",
+            name = "Pollinations.ai • OpenAI",
             roleLabel = "2º RESERVA • SEM CHAVE",
-            description = "Arquitetura de software, explicações passo a passo e revisão de código.",
+            description = "Revisão de código e explicações passo a passo sem chave.",
             isBuiltIn = true,
             selectableModelId = "openai"
         ),
 
-        // ESCRITA & PDF (3 built-in keyless engines)
+        // 5. ESCRITA & PDF
         KeylessEngineEntry(
             id = "write_openai",
             area = KeylessArea.ESCRITA,
-            name = "Pollinations AI • OpenAI",
-            roleLabel = "1º PRINCIPAL • SEM CHAVE",
-            description = "Histórias, relatórios, e-mails, redações e resumos bem estruturados.",
+            name = "Pollinations.ai • OpenAI",
+            roleLabel = "1º ATIVO • SEM CHAVE",
+            description = "Histórias, relatórios, e-mails e documentos estruturados.",
             isBuiltIn = true
         ),
         KeylessEngineEntry(
             id = "write_mistral",
             area = KeylessArea.ESCRITA,
-            name = "Pollinations AI • Mistral",
+            name = "Pollinations.ai • Mistral",
             roleLabel = "2º RESERVA • SEM CHAVE",
-            description = "Excelente estilo de escrita em português caso o principal falhe.",
+            description = "Excelente escrita em português caso o principal falhe.",
             isBuiltIn = true
         ),
         KeylessEngineEntry(
@@ -168,116 +214,153 @@ object FreeAiCatalog {
             area = KeylessArea.ESCRITA,
             name = "Motor PDF A4 Interno",
             roleLabel = "3º OFFLINE • SEM CHAVE",
-            description = "Gera e partilha documentos PDF reais diretamente no telemóvel, mesmo sem internet.",
+            description = "Exporta e partilha documentos PDF reais mesmo sem internet.",
             isBuiltIn = true
         ),
 
-        // TRADUÇÃO (2 real keyless engines)
+        // 6. TRADUÇÃO
         KeylessEngineEntry(
             id = "trans_mymemory",
             area = KeylessArea.TRADUCAO,
             name = "MyMemory Translation API",
-            roleLabel = "1º DIRETA • SEM CHAVE",
-            description = "API pública gratuita de tradução rápida entre português, inglês, espanhol, francês e mais.",
+            roleLabel = "1º ATIVO • SEM CHAVE",
+            description = "Tradução direta gratuita entre português, inglês, espanhol, francês e outros.",
             isBuiltIn = true,
             externalUrl = "https://mymemory.translated.net"
         ),
         KeylessEngineEntry(
             id = "trans_poll",
             area = KeylessArea.TRADUCAO,
-            name = "Pollinations AI • Tradutor Contextual",
-            roleLabel = "2º CONTEXTUAL • SEM CHAVE",
-            description = "Traduz expressões longas e textos completos mantendo o sentido natural.",
+            name = "Pollinations.ai • Contextual",
+            roleLabel = "2º RESERVA • SEM CHAVE",
+            description = "Traduz textos longos mantendo naturalidade e contexto.",
             isBuiltIn = true
         ),
 
-        // MÚSICA (3 keyless options)
+        // 7. MÚSICA (Suno, Udio, Boppy, Riffusion + internal lyrics)
         KeylessEngineEntry(
             id = "music_poll",
             area = KeylessArea.MUSICA,
-            name = "Pollinations AI • Letras & Acordes",
+            name = "Pollinations.ai • Letras & Acordes",
             roleLabel = "1º INTEGRADA • SEM CHAVE",
-            description = "Cria letras originais, estrutura, estilo, BPM e progressão de acordes dentro do app.",
+            description = "Compõe letras, BPM, acordes e estilo dentro do Raphael.",
             isBuiltIn = true
+        ),
+        KeylessEngineEntry(
+            id = "music_suno",
+            area = KeylessArea.MUSICA,
+            name = "Suno AI",
+            roleLabel = "CRÉDITOS DIÁRIOS GRÁTIS",
+            description = "Melhor gerador de músicas completas com voz no site/app (sem API gratuita oficial).",
+            isBuiltIn = false,
+            externalUrl = "https://suno.com"
+        ),
+        KeylessEngineEntry(
+            id = "music_udio",
+            area = KeylessArea.MUSICA,
+            name = "Udio",
+            roleLabel = "CRÉDITOS DIÁRIOS GRÁTIS",
+            description = "Excelente qualidade musical e arranjos criativos direto no site.",
+            isBuiltIn = false,
+            externalUrl = "https://www.udio.com"
         ),
         KeylessEngineEntry(
             id = "music_boppy",
             area = KeylessArea.MUSICA,
-            name = "Boppy Music (Sem login)",
-            roleLabel = "2º WEB SEM LOGIN",
-            description = "Gera músicas com vocal ou instrumental diretamente no navegador sem conta.",
+            name = "Boppy Music",
+            roleLabel = "WEB SEM LOGIN",
+            description = "Criação rápida de música no navegador sem conta.",
             isBuiltIn = false,
             externalUrl = "https://boppy.me"
         ),
-        KeylessEngineEntry(
-            id = "music_riff",
-            area = KeylessArea.MUSICA,
-            name = "Riffusion AI (Web Grátis)",
-            roleLabel = "3º WEB SEM LOGIN",
-            description = "Cria batidas e trechos musicais por texto diretamente na web.",
-            isBuiltIn = false,
-            externalUrl = "https://www.riffusionai.com"
-        ),
 
-        // VÍDEO (3 keyless options)
+        // 8. CRIAÇÃO DE VÍDEO (Kling, Luma, Runway, HF + internal storyboard)
         KeylessEngineEntry(
             id = "vid_storyboard",
             area = KeylessArea.VIDEO,
             name = "Pollinations • Roteiro + Capa Flux",
             roleLabel = "1º INTEGRADA • SEM CHAVE",
-            description = "Cria roteiro cena a cena (câmara, áudio, narração) e gera a arte de storyboard real.",
+            description = "Cria o roteiro cena a cena e a imagem de referência internamente.",
             isBuiltIn = true
         ),
         KeylessEngineEntry(
-            id = "vid_aihorde",
+            id = "vid_kling",
             area = KeylessArea.VIDEO,
-            name = "AI Horde • Cenas SDXL",
-            roleLabel = "2º RESERVA • SEM CHAVE",
-            description = "Gera frames visuais alternativos gratuitamente se o Flux estiver ocupado.",
-            isBuiltIn = true
+            name = "Kling AI",
+            roleLabel = "CRÉDITOS GRÁTIS NO SITE",
+            description = "Anima prompts e imagens de storyboard em vídeo realista.",
+            isBuiltIn = false,
+            externalUrl = "https://klingai.com"
         ),
         KeylessEngineEntry(
-            id = "vid_fluxweb",
+            id = "vid_luma",
             area = KeylessArea.VIDEO,
-            name = "Flux AI Video (Web Demo)",
-            roleLabel = "3º WEB • TESTE RÁPIDO",
-            description = "Portal web externo para animar prompts/clipes curtos (sem chave no app).",
+            name = "Luma Dream Machine",
+            roleLabel = "CRÉDITOS GRÁTIS NO SITE",
+            description = "Gera clipes fluidos de alta qualidade a partir de texto ou imagem.",
             isBuiltIn = false,
-            externalUrl = "https://flux-ai.io"
+            externalUrl = "https://lumalabs.ai/dream-machine"
         ),
         KeylessEngineEntry(
-            id = "vid_hiapi",
+            id = "vid_runway",
             area = KeylessArea.VIDEO,
-            name = "HiAPI Video Portal (Web Demo)",
-            roleLabel = "4º WEB • TESTE RÁPIDO",
-            description = "Teste rápido de geração de vídeo curto no navegador sem API key no app.",
+            name = "Runway",
+            roleLabel = "CRÉDITOS GRÁTIS NO SITE",
+            description = "Suite profissional de vídeo com IA para testes gratuitos no navegador.",
             isBuiltIn = false,
-            externalUrl = "https://hiapi.ai"
+            externalUrl = "https://runwayml.com"
+        ),
+        KeylessEngineEntry(
+            id = "vid_hf",
+            area = KeylessArea.VIDEO,
+            name = "Hugging Face Video Spaces",
+            roleLabel = "OPEN SOURCE GRÁTIS",
+            description = "Modelos de vídeo abertos da comunidade (execução na cloud pública ou local).",
+            isBuiltIn = false,
+            externalUrl = "https://huggingface.co/spaces"
         ),
 
-        // VOZ (3 real keyless engines)
+        // 9. VOZ (Keyless + Edge-TTS + ElevenLabs)
         KeylessEngineEntry(
             id = "voice_se",
             area = KeylessArea.VOZ,
             name = "StreamElements Neural (PT)",
-            roleLabel = "1º PRINCIPAL • SEM CHAVE",
-            description = "Vozes reais cristalinas em português (Ricardo PT-BR, Cristiano PT-PT, Vitória PT-BR).",
+            roleLabel = "ATIVO • SEM CHAVE",
+            description = "Ricardo (PT-BR), Cristiano (PT-PT) e Vitória (PT-BR) com zero API key.",
             isBuiltIn = true
         ),
         KeylessEngineEntry(
             id = "voice_gtts",
             area = KeylessArea.VOZ,
             name = "Google Translate TTS (PT)",
-            roleLabel = "2º RESERVA • SEM CHAVE",
-            description = "Pronúncia natural em português sem chave e sem travar.",
+            roleLabel = "RESERVA • SEM CHAVE",
+            description = "Pronúncia natural em português e fallback instantâneo.",
             isBuiltIn = true
+        ),
+        KeylessEngineEntry(
+            id = "voice_edge",
+            area = KeylessArea.VOZ,
+            name = "Edge-TTS (Servidor / URL)",
+            roleLabel = "GRÁTIS SEM LIMITES",
+            description = "Ótima qualidade neural. Ligue o URL do seu servidor compatível (/v1/audio/speech) abaixo.",
+            isBuiltIn = true,
+            externalUrl = "https://github.com/travisvn/openai-edge-tts"
+        ),
+        KeylessEngineEntry(
+            id = "voice_eleven",
+            area = KeylessArea.VOZ,
+            name = "ElevenLabs (Opcional)",
+            roleLabel = "COTA GRÁTIS MENSAL",
+            description = "Qualidade premium. Cole sua chave abaixo para usar vozes tipo Jarvis.",
+            isBuiltIn = true,
+            externalUrl = "https://elevenlabs.io/app/settings/api-keys"
         ),
         KeylessEngineEntry(
             id = "voice_android",
             area = KeylessArea.VOZ,
             name = "Voz Local Android (Offline)",
-            roleLabel = "3º OFFLINE • INSTANTÂNEA",
-            description = "Escolhe automaticamente a melhor voz portuguesa instalada no telemóvel.",
+            roleLabel = "OFFLINE • INSTANTÂNEA",
+            description = "Seleciona automaticamente a melhor voz portuguesa instalada no telemóvel.",
             isBuiltIn = true
         )
     )

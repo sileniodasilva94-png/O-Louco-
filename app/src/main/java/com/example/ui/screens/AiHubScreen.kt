@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -22,9 +23,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -34,6 +38,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.ai.FreeAiCatalog
 import com.example.ai.KeylessArea
@@ -73,6 +79,17 @@ fun AiHubScreen(
     lastConnectionStatus: Pair<Boolean, String>?,
     onSelectAreaModel: (KeylessArea, String) -> Unit,
     onSelectVoiceEngine: (KeylessVoiceEngine) -> Unit,
+    onSaveOptionalIntegrations: (
+        geminiKey: String,
+        groqKey: String,
+        openRouterKey: String,
+        ollamaUrl: String,
+        ollamaModel: String,
+        huggingFaceKey: String,
+        edgeTtsUrl: String,
+        elevenKey: String,
+        elevenVoiceId: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onTestKeylessConnection: () -> Unit,
     onTestVoice: () -> Unit,
     onOpenAndroidTtsSettings: () -> Unit
@@ -240,7 +257,153 @@ fun AiHubScreen(
                 }
             }
 
+            // Collapsible Optional Power Integrations (Gemini, Groq, OpenRouter, Ollama, Hugging Face, Edge-TTS, ElevenLabs)
+            item(key = "optional_integrations_panel") {
+                OptionalIntegrationsCard(
+                    settings = settings,
+                    onSave = onSaveOptionalIntegrations
+                )
+            }
+
             item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun OptionalIntegrationsCard(
+    settings: RaphaelSettings,
+    onSave: (String, String, String, String, String, String, String, String, String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var geminiKey by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
+    var groqKey by remember(settings.groqApiKey) { mutableStateOf(settings.groqApiKey) }
+    var openRouterKey by remember(settings.openRouterApiKey) { mutableStateOf(settings.openRouterApiKey) }
+    var ollamaUrl by remember(settings.ollamaBaseUrl) { mutableStateOf(settings.ollamaBaseUrl) }
+    var ollamaModel by remember(settings.ollamaModel) { mutableStateOf(settings.ollamaModel) }
+    var hfKey by remember(settings.huggingFaceApiKey) { mutableStateOf(settings.huggingFaceApiKey) }
+    var edgeUrl by remember(settings.ttsApiEndpoint) { mutableStateOf(settings.ttsApiEndpoint) }
+    var elevenKey by remember(settings.elevenLabsApiKey) { mutableStateOf(settings.elevenLabsApiKey) }
+    var elevenVoice by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "Opcionais (Gemini / Groq / Ollama / ElevenLabs)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Não obrigatório — se preencher algum, ele entra em 1º lugar automaticamente",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.testTag("toggle_optional_ai_btn")
+                ) {
+                    Icon(
+                        if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "Ocultar opcionais" else "Abrir opcionais"
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = geminiKey,
+                        onValueChange = { geminiKey = it },
+                        label = { Text("Google AI Studio (Gemini) — opcional") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = groqKey,
+                        onValueChange = { groqKey = it },
+                        label = { Text("Groq (Llama 3.3 ultra-rápido) — opcional") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = openRouterKey,
+                        onValueChange = { openRouterKey = it },
+                        label = { Text("OpenRouter (:free) — opcional") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = ollamaUrl,
+                        onValueChange = { ollamaUrl = it },
+                        label = { Text("Ollama Local (URL HTTPS ex: Tailscale)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = ollamaModel,
+                        onValueChange = { ollamaModel = it },
+                        label = { Text("Modelo Ollama (ex: llama3.2 / gemma3)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = hfKey,
+                        onValueChange = { hfKey = it },
+                        label = { Text("Hugging Face Token (Imagens FLUX) — opcional") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = edgeUrl,
+                        onValueChange = { edgeUrl = it },
+                        label = { Text("Edge-TTS Server HTTPS (/v1/audio/speech)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = elevenKey,
+                        onValueChange = { elevenKey = it },
+                        label = { Text("ElevenLabs API Key — opcional") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = elevenVoice,
+                        onValueChange = { elevenVoice = it },
+                        label = { Text("ElevenLabs Voice ID") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            onSave(geminiKey, groqKey, openRouterKey, ollamaUrl, ollamaModel, hfKey, edgeUrl, elevenKey, elevenVoice)
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("save_optional_integrations_btn")
+                    ) {
+                        Text("Guardar Opcionais")
+                    }
+                }
+            }
         }
     }
 }
