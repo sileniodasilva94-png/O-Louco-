@@ -90,11 +90,14 @@ import com.example.ui.theme.HoloEmerald
 import com.example.ui.theme.HoloPanelBorder
 
 enum class StudioSection(val label: String) {
-    CRIACAO("Criação"),
-    FERRAMENTAS("30+ Ferramentas"),
-    AGENTES("Agentes"),
+    VIDEO("Vídeo"),
+    MUSICA("Música"),
+    IMAGENS("Imagens"),
+    DOCUMENTOS("Docs & PDF"),
     PESQUISA("Pesquisa"),
-    MAPAS("Mapas")
+    MAPAS("Mapas"),
+    AGENTES("Agentes"),
+    FERRAMENTAS("30+ Ferramentas")
 }
 
 @Composable
@@ -131,10 +134,10 @@ fun StudioScreen(
     onSpeakText: (String) -> Unit,
     onJumpToChat: () -> Unit
 ) {
-    var section by remember { mutableStateOf(StudioSection.CRIACAO) }
+    var section by remember { mutableStateOf(StudioSection.VIDEO) }
 
-    BackHandler(enabled = section != StudioSection.CRIACAO) {
-        section = StudioSection.CRIACAO
+    BackHandler(enabled = section != StudioSection.VIDEO) {
+        section = StudioSection.VIDEO
     }
 
     Column(
@@ -177,15 +180,32 @@ fun StudioScreen(
             }
         }
 
-        // Sub-navigation Chips
+        // Sub-navigation Chips — every tool completely separated
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(StudioSection.entries) { item ->
+                val chipIcon = when (item) {
+                    StudioSection.VIDEO -> Icons.Default.MovieCreation
+                    StudioSection.MUSICA -> Icons.Default.MusicNote
+                    StudioSection.IMAGENS -> Icons.Default.Image
+                    StudioSection.DOCUMENTOS -> Icons.Default.Description
+                    StudioSection.PESQUISA -> Icons.Default.Public
+                    StudioSection.MAPAS -> Icons.Default.Map
+                    StudioSection.AGENTES -> Icons.Default.Psychology
+                    StudioSection.FERRAMENTAS -> Icons.Default.AutoAwesome
+                }
                 FilterChip(
                     selected = section == item,
                     onClick = { section = item },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = chipIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
                     label = { Text(item.label) },
                     modifier = Modifier.testTag("studio_tab_${item.name.lowercase()}")
                 )
@@ -193,13 +213,64 @@ fun StudioScreen(
         }
 
         when (section) {
-            StudioSection.CRIACAO -> CreationSubView(
+            StudioSection.VIDEO -> VideoStudioSubView(
+                creations = creations,
+                isBusy = isBusy,
+                onRunAgentPrompt = onRunAgentPrompt,
+                onDeleteCreation = onDeleteCreation,
+                onExportPdf = onExportPdf,
+                onSpeakText = onSpeakText
+            )
+
+            StudioSection.MUSICA -> MusicStudioSubView(
+                creations = creations,
+                isBusy = isBusy,
+                onRunAgentPrompt = onRunAgentPrompt,
+                onDeleteCreation = onDeleteCreation,
+                onExportPdf = onExportPdf,
+                onSpeakText = onSpeakText
+            )
+
+            StudioSection.IMAGENS -> ImageStudioSubView(
                 creations = creations,
                 isBusy = isBusy,
                 onRunAgentPrompt = onRunAgentPrompt,
                 onAnalyzePhoto = onAnalyzePhoto,
                 onDeleteCreation = onDeleteCreation,
                 onExportPdf = onExportPdf
+            )
+
+            StudioSection.DOCUMENTOS -> DocumentsStudioSubView(
+                creations = creations,
+                isBusy = isBusy,
+                onRunAgentPrompt = onRunAgentPrompt,
+                onDeleteCreation = onDeleteCreation,
+                onExportPdf = onExportPdf,
+                onSpeakText = onSpeakText
+            )
+
+            StudioSection.PESQUISA -> ResearchSubView(
+                results = researchResults,
+                summary = researchSummary,
+                referenceImageUrl = researchReferenceImage,
+                isBusy = isBusy,
+                onSearch = onRunWebResearch
+            )
+
+            StudioSection.MAPAS -> MapsSubView(
+                results = mapResults,
+                isBusy = isBusy,
+                onSearchPlaces = onSearchMapPlaces,
+                onOpenCoordinates = onOpenMapCoordinates,
+                onNavigateTo = onNavigateToDestination
+            )
+
+            StudioSection.AGENTES -> AgentsSubView(
+                isBusy = isBusy,
+                onRunAgentPrompt = { prompt, agent ->
+                    onRunAgentPrompt(prompt, agent)
+                    onJumpToChat()
+                }
             )
 
             StudioSection.FERRAMENTAS -> ToolsSubView(
@@ -223,236 +294,6 @@ fun StudioScreen(
                 onTriggerBriefing = onTriggerBriefing,
                 onSpeakText = onSpeakText
             )
-
-            StudioSection.AGENTES -> AgentsSubView(
-                isBusy = isBusy,
-                onRunAgentPrompt = { prompt, agent ->
-                    onRunAgentPrompt(prompt, agent)
-                    onJumpToChat()
-                }
-            )
-
-            StudioSection.PESQUISA -> ResearchSubView(
-                results = researchResults,
-                summary = researchSummary,
-                referenceImageUrl = researchReferenceImage,
-                isBusy = isBusy,
-                onSearch = onRunWebResearch
-            )
-
-            StudioSection.MAPAS -> MapsSubView(
-                results = mapResults,
-                isBusy = isBusy,
-                onSearchPlaces = onSearchMapPlaces,
-                onOpenCoordinates = onOpenMapCoordinates,
-                onNavigateTo = onNavigateToDestination
-            )
-        }
-    }
-}
-
-@Composable
-private fun CreationSubView(
-    creations: List<CreationItemEntity>,
-    isBusy: Boolean,
-    onRunAgentPrompt: (String, RaphaelAgent) -> Unit,
-    onAnalyzePhoto: (Uri, String) -> Unit,
-    onDeleteCreation: (CreationItemEntity) -> Unit,
-    onExportPdf: (String, String) -> Unit
-) {
-    val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
-    var mode by remember { mutableStateOf("IMAGEM") }
-    var prompt by remember { mutableStateOf("") }
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            onAnalyzePhoto(uri, prompt.ifBlank { "Analisa esta imagem em detalhe." })
-        }
-    }
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
-                border = BorderStroke(1.dp, HoloPanelBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "CENTRO DE CRIAÇÃO MULTIMÉDIA",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val tools = listOf(
-                            "IMAGEM" to "Imagem Real",
-                            "VIDEO" to "Roteiro + Storyboard",
-                            "MUSICA" to "Música/Letra",
-                            "DOCUMENTO" to "Documento PDF"
-                        )
-                        items(tools) { (key, label) ->
-                            FilterChip(
-                                selected = mode == key,
-                                onClick = { mode = key },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = prompt,
-                        onValueChange = { prompt = it },
-                        label = {
-                            Text(
-                                when (mode) {
-                                    "IMAGEM" -> "Descreva a imagem a gerar..."
-                                    "VIDEO" -> "Tema para roteiro e instruções de vídeo..."
-                                    "MUSICA" -> "Tema, estilo e idioma para letra/música..."
-                                    else -> "Assunto do documento ou história..."
-                                }
-                            )
-                        },
-                        minLines = 2,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("creation_prompt_input")
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                val agent = when (mode) {
-                                    "IMAGEM" -> RaphaelAgent.IMAGENS
-                                    "VIDEO" -> RaphaelAgent.VIDEO
-                                    "MUSICA" -> RaphaelAgent.MUSICA
-                                    else -> RaphaelAgent.ESCRITA
-                                }
-                                onRunAgentPrompt(prompt, agent)
-                                prompt = ""
-                            },
-                            enabled = prompt.isNotBlank() && !isBusy,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("execute_creation_button")
-                        ) {
-                            if (isBusy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = AbyssalVoid
-                                )
-                            } else {
-                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Produzir")
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                            modifier = Modifier.testTag("studio_analyze_photo_button")
-                        ) {
-                            Icon(Icons.Default.ImageSearch, contentDescription = "Analisar foto", modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Analisar Foto")
-                        }
-                    }
-                }
-            }
-        }
-
-        if (creations.isEmpty()) {
-            item {
-                EmptyHoloPlaceholder(
-                    icon = Icons.Default.Image,
-                    message = "As suas imagens geradas, análises visuais, letras musicais, roteiros e documentos aparecerão aqui com estado real."
-                )
-            }
-        } else {
-            items(creations, key = { it.id }) { item ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
-                    border = BorderStroke(1.dp, HoloPanelBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${item.type} • ${item.statusLabel}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (item.imageUrl != null) HoloEmerald else HoloAmber,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(onClick = { onDeleteCreation(item) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Remover criação")
-                            }
-                        }
-                        Text(
-                            text = item.prompt,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        if (!item.imageUrl.isNullOrBlank()) {
-                            SubcomposeAsyncImage(
-                                model = item.imageUrl,
-                                contentDescription = item.prompt,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(220.dp)
-                                    .clip(RoundedCornerShape(14.dp)),
-                                loading = {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize().background(DeepSpaceSurface),
-                                        contentAlignment = Alignment.Center
-                                    ) { CircularProgressIndicator() }
-                                },
-                                error = {
-                                    Text(
-                                        text = "Erro ao transferir imagem do servidor.",
-                                        color = HoloAmber,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                        }
-                        Text(
-                            text = item.content,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            IconButton(onClick = { clipboard.setText(AnnotatedString(item.content)) }) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Copiar criação", modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = { RaphaelToolbox.shareText(context, item.prompt, item.content) }) {
-                                Icon(Icons.Default.Share, contentDescription = "Partilhar criação", modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = { onExportPdf(item.prompt, item.content) }) {
-                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Exportar PDF", tint = HoloAmber, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
