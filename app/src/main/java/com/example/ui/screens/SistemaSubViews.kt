@@ -269,7 +269,7 @@ fun SettingsSubView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Voz Robótica Sintética (efeito metálico IA)", modifier = Modifier.weight(1f))
+                        Text("Filtro DSP Metálico (opcional — desligue p/ voz instantânea)", modifier = Modifier.weight(1f))
                         Switch(
                             checked = settings.roboticVoiceEnabled,
                             onCheckedChange = onUpdateRoboticVoice,
@@ -281,7 +281,7 @@ fun SettingsSubView(
                         onClick = onTestRoboticVoice,
                         modifier = Modifier.fillMaxWidth().testTag("test_robotic_voice_button")
                     ) {
-                        Text(if (settings.roboticVoiceEnabled) "Testar Voz Robótica" else "Testar Voz Atual")
+                        Text(if (settings.roboticVoiceEnabled) "Testar Voz com Filtro DSP" else "Testar Voz Instantânea")
                     }
 
                     Row(

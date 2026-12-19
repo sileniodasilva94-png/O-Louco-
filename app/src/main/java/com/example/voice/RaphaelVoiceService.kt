@@ -24,6 +24,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -35,6 +36,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.ai.isFirebaseReady
 import com.example.config.RaphaelConfig
+import com.example.config.RaphaelSettings
 import com.example.config.VoiceCaptureMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,11 +52,19 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.util.ArrayDeque
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -183,6 +193,21 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             }
             runCatching { context.startService(intent) }
         }
+
+        fun openAndroidTtsSettings(context: Context) {
+            val intent = Intent("com.android.settings.TTS_SETTINGS").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }.onFailure {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+            }
+        }
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -194,7 +219,13 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     private var ttsTriedGoogleFallback = false
     private var pendingSpeakText: String? = null
     private var robotPlayer: MediaPlayer? = null
+    private var dspWatchdogJob: Job? = null
     private val pendingRobotFiles = ConcurrentHashMap<String, Pair<File, String>>()
+    private val ttsHttpClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .writeTimeout(5, TimeUnit.SECONDS)
+        .build()
     @Volatile
     private var isSpeakingNow = false
     @Volatile
@@ -482,21 +513,114 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun speakPlainFallbackRobotic(text: String) {
+    private fun speakPlainFallbackRobotic(text: String, pitch: Float = 0.72f, rate: Float = 1.02f) {
         val uttId = "raphael_fb_${System.currentTimeMillis()}"
         lastUtteranceId = uttId
-        tts?.setPitch(0.58f)
-        tts?.setSpeechRate(1.03f)
-        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
-        val res = tts?.speak(text.take(400), TextToSpeech.QUEUE_FLUSH, params, uttId) ?: TextToSpeech.ERROR
-        if (res == TextToSpeech.ERROR) {
+        val chunks = prepareSpeechChunks(text)
+        if (chunks.isEmpty()) {
             finishSpeakingAndResume()
+            return
+        }
+        tts?.setPitch(pitch.coerceIn(0.5f, 1.4f))
+        tts?.setSpeechRate(rate.coerceIn(0.6f, 1.5f))
+        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
+        var anyQueued = false
+        chunks.forEachIndexed { idx, chunk ->
+            val mode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            val id = if (idx == chunks.lastIndex) uttId else "${uttId}_$idx"
+            val res = tts?.speak(chunk, mode, params, id) ?: TextToSpeech.ERROR
+            if (res == TextToSpeech.SUCCESS) anyQueued = true
+        }
+        if (!anyQueued) {
+            finishSpeakingAndResume()
+        }
+    }
+
+    private suspend fun tryPlayNeuralTts(rawText: String, settings: RaphaelSettings, uttId: String): Boolean {
+        val endpoint = settings.ttsApiEndpoint.trim()
+        val apiKey = settings.ttsApiKey.trim()
+        if (!settings.neuralTtsEnabled || !endpoint.startsWith("https://")) return false
+
+        val audioFile = withContext(Dispatchers.IO) {
+            runCatching {
+                val payload = JSONObject().apply {
+                    put("model", settings.ttsModel.trim().ifBlank { "tts-1" })
+                    put("input", rawText.take(600))
+                    if (settings.ttsVoiceId.isNotBlank()) put("voice", settings.ttsVoiceId.trim())
+                }.toString()
+                val reqBuilder = Request.Builder()
+                    .url(endpoint)
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                if (apiKey.isNotBlank()) {
+                    reqBuilder.addHeader("Authorization", "Bearer $apiKey")
+                }
+                ttsHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                    val bytes = resp.body?.bytes()
+                    val ct = resp.header("Content-Type").orEmpty()
+                    if (!resp.isSuccessful || bytes == null || bytes.size < 256) return@runCatching null
+                    val ext = when {
+                        ct.contains("wav") -> "wav"
+                        ct.contains("ogg") -> "ogg"
+                        else -> "mp3"
+                    }
+                    val dir = File(cacheDir, "tts").apply { mkdirs() }
+                    val file = File(dir, "neural_${System.currentTimeMillis()}.$ext")
+                    FileOutputStream(file).use { it.write(bytes) }
+                    file
+                }
+            }.getOrNull()
+        } ?: return false
+
+        if (uttId != lastUtteranceId) {
+            runCatching { audioFile.delete() }
+            return true
+        }
+
+        return runCatching {
+            releaseRobotPlayer()
+            robotPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(audioFile.absolutePath)
+                setOnCompletionListener { mp ->
+                    runCatching { mp.release() }
+                    if (robotPlayer === mp) robotPlayer = null
+                    runCatching { audioFile.delete() }
+                    if (uttId == lastUtteranceId) finishSpeakingAndResume()
+                }
+                setOnErrorListener { mp, _, _ ->
+                    runCatching { mp.release() }
+                    if (robotPlayer === mp) robotPlayer = null
+                    runCatching { audioFile.delete() }
+                    if (uttId == lastUtteranceId) {
+                        speakPlainFallbackRobotic(rawText, settings.voicePitch, settings.voiceRate)
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            RaphaelVoiceBus.update {
+                it.copy(
+                    phase = HologramPhase.SPEAKING,
+                    statusExplanation = "RAPHAEL (voz neural JARVIS) a falar..."
+                )
+            }
+            true
+        }.getOrElse {
+            runCatching { audioFile.delete() }
+            false
         }
     }
 
     private fun speakInternal(rawText: String) {
         isSpeakingNow = true
         mainHandler.removeCallbacks(pendingRestartRunnable)
+        dspWatchdogJob?.cancel()
         pauseAllAudioCaptureForSpeech()
 
         serviceScope.launch {
@@ -506,8 +630,40 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 if (continuousMode) startVoiceEngines(forceRestart = false)
                 return@launch
             }
+
+            val cleanSpeechText = prepareSpeechChunks(rawText).joinToString(" ")
+            if (cleanSpeechText.isBlank()) {
+                isSpeakingNow = false
+                if (continuousMode) startVoiceEngines(forceRestart = false)
+                return@launch
+            }
+
+            // 1. Optional Neural JARVIS TTS endpoint (Fish Audio / Cartesia / Kokoro / OpenAI-compatible)
+            if (settings.neuralTtsEnabled && settings.ttsApiEndpoint.trim().startsWith("https://")) {
+                val neuralId = "raphael_neural_${System.currentTimeMillis()}"
+                lastUtteranceId = neuralId
+                RaphaelVoiceBus.update {
+                    it.copy(
+                        phase = HologramPhase.SPEAKING,
+                        statusExplanation = "A obter voz neural..."
+                    )
+                }
+                if (tryPlayNeuralTts(cleanSpeechText, settings, neuralId)) {
+                    return@launch
+                }
+                // Neural endpoint failed/timed out -> fall straight through to INSTANT local TTS!
+            }
+
             if (!ttsReady) {
                 pendingSpeakText = rawText
+                // Try re-initializing Google TTS immediately in case the engine wasn't ready
+                if (!ttsTriedGoogleFallback) {
+                    ttsTriedGoogleFallback = true
+                    runCatching {
+                        tts?.shutdown()
+                        tts = TextToSpeech(applicationContext, this@RaphaelVoiceService, "com.google.android.tts")
+                    }
+                }
                 return@launch
             }
 
@@ -518,13 +674,10 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 else -> Locale("pt", "PT")
             }
             applyBestAvailableTtsLocale(preferredLocale)
-            val basePitch = if (settings.roboticVoiceEnabled) {
-                settings.voicePitch.coerceIn(0.58f, 0.85f)
-            } else {
-                settings.voicePitch.coerceIn(0.6f, 1.5f)
-            }
-            tts?.setPitch(basePitch)
-            tts?.setSpeechRate(settings.voiceRate.coerceIn(0.6f, 1.5f))
+            val pitch = settings.voicePitch.coerceIn(0.5f, 1.4f)
+            val rate = settings.voiceRate.coerceIn(0.6f, 1.5f)
+            tts?.setPitch(pitch)
+            tts?.setSpeechRate(rate)
 
             val chunks = prepareSpeechChunks(rawText)
             if (chunks.isEmpty()) {
@@ -533,25 +686,20 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 return@launch
             }
 
-            RaphaelVoiceBus.update {
-                it.copy(
-                    phase = HologramPhase.SPEAKING,
-                    statusExplanation = if (settings.roboticVoiceEnabled) {
-                        "A sintetizar voz robótica..."
-                    } else {
-                        "RAPHAEL a responder por voz..."
-                    }
-                )
-            }
-
-            // Robotic DSP path: synthesize to temp WAV, apply ring modulation + metallic comb, play via MediaPlayer
+            // 2. Opt-in experimental robotic DSP WAV path WITH strict 3.5s safety timeout!
             if (settings.roboticVoiceEnabled) {
-                val combined = chunks.joinToString(" ").take(750)
+                val combined = chunks.joinToString(" ").take(650)
                 val ttsDir = File(cacheDir, "tts").apply { mkdirs() }
                 val rawFile = File(ttsDir, "raw_${System.currentTimeMillis()}.wav")
                 val uttId = "raphael_robot_${System.currentTimeMillis()}"
                 lastUtteranceId = uttId
                 pendingRobotFiles[uttId] = rawFile to combined
+                RaphaelVoiceBus.update {
+                    it.copy(
+                        phase = HologramPhase.SPEAKING,
+                        statusExplanation = "A aplicar filtro DSP metálico..."
+                    )
+                }
                 val synthParams = Bundle().apply {
                     putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
                 }
@@ -561,13 +709,30 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 if (res != TextToSpeech.SUCCESS) {
                     pendingRobotFiles.remove(uttId)
                     runCatching { rawFile.delete() }
-                    speakPlainFallbackRobotic(combined)
+                    speakPlainFallbackRobotic(combined, pitch, rate)
+                    return@launch
+                }
+                // Watchdog: on 32-bit Android some TTS engines hang silently on synthesizeToFile
+                dspWatchdogJob = serviceScope.launch {
+                    delay(3500L)
+                    val stuck = pendingRobotFiles.remove(uttId)
+                    if (stuck != null && lastUtteranceId == uttId) {
+                        runCatching { stuck.first.delete() }
+                        speakPlainFallbackRobotic(stuck.second, pitch, rate)
+                    }
                 }
                 return@launch
             }
 
+            // 3. INSTANT DEFAULT PATH: direct tts.speak() with deep crisp JARVIS pitch & zero delay!
             val baseId = System.currentTimeMillis()
             lastUtteranceId = "raphael_${baseId}_${chunks.lastIndex}"
+            RaphaelVoiceBus.update {
+                it.copy(
+                    phase = HologramPhase.SPEAKING,
+                    statusExplanation = "RAPHAEL a responder por voz..."
+                )
+            }
 
             val speakParams = Bundle().apply {
                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
@@ -591,7 +756,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     RaphaelVoiceBus.update {
                         it.copy(
                             phase = HologramPhase.IDLE,
-                            statusExplanation = "Motor de voz indisponível para esta resposta."
+                            statusExplanation = "Motor de voz indisponível. Abra 'Definições de Voz Android' na aba IAs."
                         )
                     }
                 }
@@ -668,6 +833,8 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun stopSpeakingInternal() {
+        dspWatchdogJob?.cancel()
+        dspWatchdogJob = null
         pendingSpeakText = null
         lastUtteranceId = null
         isSpeakingNow = false

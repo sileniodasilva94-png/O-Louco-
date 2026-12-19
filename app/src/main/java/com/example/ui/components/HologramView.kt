@@ -13,7 +13,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -21,6 +20,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -33,6 +33,7 @@ import com.example.ui.theme.HoloEmerald
 import com.example.ui.theme.HoloSapphire
 import com.example.ui.theme.HoloViolet
 import com.example.voice.HologramPhase
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -65,15 +66,12 @@ fun HologramView(
     }
 
     LaunchedEffect(speedFactor) {
-        var lastFrameMs = -1L
         while (true) {
-            withFrameMillis { frameMs ->
-                val dt = if (lastFrameMs < 0L) 0.016f else ((frameMs - lastFrameMs).coerceIn(1L, 80L)) / 1000f
-                lastFrameMs = frameMs
-                elapsedSec += dt * speedFactor
-                rotationSlow = (rotationSlow + dt * 26f * speedFactor) % 360f
-                rotationFast = (rotationFast - dt * 68f * speedFactor + 360f) % 360f
-            }
+            val dt = 0.033f
+            elapsedSec += dt * speedFactor
+            rotationSlow = (rotationSlow + 46f * dt * speedFactor) % 360f
+            rotationFast = (rotationFast - 96f * dt * speedFactor + 360f) % 360f
+            delay(33L)
         }
     }
 
@@ -161,14 +159,55 @@ fun HologramView(
                 )
             }
 
-            // 3. Outer dashed HUD telemetry ring (cached PathEffect for 32-bit smoothness)
+            // 3. Unmistakable sweeping glowing radar wedge + thick counter-rotating HUD arcs
+            val outerRingR = minDim * 0.43f
             rotate(degrees = rotationSlow, pivot = center) {
-                drawCircle(
-                    color = phaseColor.copy(alpha = 0.48f),
-                    radius = minDim * 0.41f,
-                    center = center,
-                    style = Stroke(width = 2.2f, pathEffect = dashEffect)
+                drawArc(
+                    brush = Brush.sweepGradient(
+                        0f to Color.Transparent,
+                        0.68f to Color.Transparent,
+                        0.92f to phaseColor.copy(alpha = 0.30f),
+                        1f to phaseColor.copy(alpha = 0.72f),
+                        center = center
+                    ),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = true,
+                    topLeft = Offset(center.x - outerRingR, center.y - outerRingR),
+                    size = Size(outerRingR * 2f, outerRingR * 2f)
                 )
+                drawCircle(
+                    color = phaseColor.copy(alpha = 0.55f),
+                    radius = outerRingR,
+                    center = center,
+                    style = Stroke(width = 2.6f, pathEffect = dashEffect)
+                )
+                // Bright rotating arc markers
+                for (a in 0..2) {
+                    drawArc(
+                        color = phaseColor,
+                        startAngle = a * 120f,
+                        sweepAngle = 46f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - outerRingR, center.y - outerRingR),
+                        size = Size(outerRingR * 2f, outerRingR * 2f),
+                        style = Stroke(width = 5.0f, cap = StrokeCap.Round)
+                    )
+                }
+            }
+            val innerArcR = minDim * 0.365f
+            rotate(degrees = rotationFast, pivot = center) {
+                for (a in 0..3) {
+                    drawArc(
+                        color = if (a % 2 == 0) secondaryColor.copy(alpha = 0.92f) else Color.White.copy(alpha = 0.7f),
+                        startAngle = a * 90f,
+                        sweepAngle = 34f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - innerArcR, center.y - innerArcR),
+                        size = Size(innerArcR * 2f, innerArcR * 2f),
+                        style = Stroke(width = 4.2f, cap = StrokeCap.Round)
+                    )
+                }
             }
 
             // 4. 3D-tilted gyroscopic orbital ellipses

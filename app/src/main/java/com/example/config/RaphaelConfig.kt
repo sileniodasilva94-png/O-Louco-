@@ -15,8 +15,13 @@ import kotlinx.coroutines.flow.map
 private val Context.raphaelDataStore: DataStore<Preferences> by preferencesDataStore(name = "raphael_config")
 
 enum class AiProviderType(val displayName: String) {
-    GEMINI("Google Gemini (Firebase AI Logic)"),
-    POLLINATIONS("Pollinations AI"),
+    GEMINI_REST("Google Gemini (AI Studio)"),
+    GROQ("Groq (Llama 3.3 Ultra-Rápido)"),
+    OPENROUTER("OpenRouter (Modelos :free)"),
+    MISTRAL("Mistral AI (Free Tier)"),
+    HUGGINGFACE("Hugging Face Inference"),
+    POLLINATIONS("Pollinations AI (Sem chave)"),
+    GEMINI("Google Gemini (Firebase App)"),
     THIRD_PARTY("Terceiro Provedor (API Personalizada)")
 }
 
@@ -35,7 +40,17 @@ enum class VoiceCaptureMode(val label: String) {
 data class RaphaelSettings(
     val userTitle: String = "Monarca das Sombras",
     val languageTag: String = "pt-PT",
-    val activeProvider: AiProviderType = AiProviderType.GEMINI,
+    val activeProvider: AiProviderType = AiProviderType.GEMINI_REST,
+    val geminiApiKey: String = "",
+    val geminiModel: String = "gemini-2.5-flash",
+    val groqApiKey: String = "",
+    val groqModel: String = "llama-3.3-70b-versatile",
+    val openRouterApiKey: String = "",
+    val openRouterModel: String = "meta-llama/llama-3.3-70b-instruct:free",
+    val mistralApiKey: String = "",
+    val mistralModel: String = "mistral-small-latest",
+    val huggingFaceApiKey: String = "",
+    val huggingFaceModel: String = "Qwen/Qwen2.5-72B-Instruct",
     val pollinationsApiKey: String = "",
     val pollinationsTextModel: String = "openai",
     val pollinationsImageModel: String = "flux",
@@ -43,16 +58,21 @@ data class RaphaelSettings(
     val thirdPartyEndpoint: String = "",
     val thirdPartyApiKey: String = "",
     val thirdPartyModel: String = "",
+    val neuralTtsEnabled: Boolean = false,
+    val ttsApiEndpoint: String = "",
+    val ttsApiKey: String = "",
+    val ttsVoiceId: String = "",
+    val ttsModel: String = "tts-1",
     val continuousListening: Boolean = true,
     val wakeWordEnabled: Boolean = false,
     val voiceOutputEnabled: Boolean = true,
-    val voicePitch: Float = 0.78f,
-    val voiceRate: Float = 0.96f,
+    val voicePitch: Float = 0.72f,
+    val voiceRate: Float = 1.02f,
     val hologramPalette: HologramThemePalette = HologramThemePalette.CYAN_CORE,
     val confirmSensitiveActions: Boolean = true,
     val autoSpeakResponses: Boolean = true,
-    val roboticVoiceEnabled: Boolean = true,
-    val voiceCaptureMode: VoiceCaptureMode = VoiceCaptureMode.INDEPENDENT_AUDIO,
+    val roboticVoiceEnabled: Boolean = false,
+    val voiceCaptureMode: VoiceCaptureMode = VoiceCaptureMode.SYSTEM_OFFLINE_FALLBACK,
     val hideInstallSetupBanner: Boolean = false
 )
 
@@ -62,6 +82,16 @@ class RaphaelConfig(private val context: Context) {
         val USER_TITLE = stringPreferencesKey("user_title")
         val LANGUAGE_TAG = stringPreferencesKey("language_tag")
         val ACTIVE_PROVIDER = stringPreferencesKey("active_provider")
+        val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
+        val GEMINI_MODEL = stringPreferencesKey("gemini_model")
+        val GROQ_API_KEY = stringPreferencesKey("groq_api_key")
+        val GROQ_MODEL = stringPreferencesKey("groq_model")
+        val OPENROUTER_API_KEY = stringPreferencesKey("openrouter_api_key")
+        val OPENROUTER_MODEL = stringPreferencesKey("openrouter_model")
+        val MISTRAL_API_KEY = stringPreferencesKey("mistral_api_key")
+        val MISTRAL_MODEL = stringPreferencesKey("mistral_model")
+        val HUGGINGFACE_API_KEY = stringPreferencesKey("huggingface_api_key")
+        val HUGGINGFACE_MODEL = stringPreferencesKey("huggingface_model")
         val POLLINATIONS_KEY = stringPreferencesKey("pollinations_api_key")
         val POLLINATIONS_TEXT_MODEL = stringPreferencesKey("pollinations_text_model")
         val POLLINATIONS_IMAGE_MODEL = stringPreferencesKey("pollinations_image_model")
@@ -69,6 +99,11 @@ class RaphaelConfig(private val context: Context) {
         val THIRD_PARTY_ENDPOINT = stringPreferencesKey("third_party_endpoint")
         val THIRD_PARTY_KEY = stringPreferencesKey("third_party_api_key")
         val THIRD_PARTY_MODEL = stringPreferencesKey("third_party_model")
+        val NEURAL_TTS_ENABLED = booleanPreferencesKey("neural_tts_enabled")
+        val TTS_API_ENDPOINT = stringPreferencesKey("tts_api_endpoint")
+        val TTS_API_KEY = stringPreferencesKey("tts_api_key")
+        val TTS_VOICE_ID = stringPreferencesKey("tts_voice_id")
+        val TTS_MODEL = stringPreferencesKey("tts_model")
         val CONTINUOUS_LISTENING = booleanPreferencesKey("continuous_listening")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
         val VOICE_OUTPUT_ENABLED = booleanPreferencesKey("voice_output_enabled")
@@ -77,24 +112,34 @@ class RaphaelConfig(private val context: Context) {
         val HOLOGRAM_PALETTE = stringPreferencesKey("hologram_palette")
         val CONFIRM_SENSITIVE = booleanPreferencesKey("confirm_sensitive_actions")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_responses")
-        val ROBOTIC_VOICE = booleanPreferencesKey("robotic_voice_enabled")
+        val ROBOTIC_VOICE = booleanPreferencesKey("robotic_voice_dsp_v2")
         val VOICE_CAPTURE_MODE = stringPreferencesKey("voice_capture_mode")
         val HIDE_INSTALL_SETUP_BANNER = booleanPreferencesKey("hide_install_setup_banner")
     }
 
     private fun parseSettings(prefs: Preferences): RaphaelSettings {
-        val rawProvider = prefs[Keys.ACTIVE_PROVIDER] ?: AiProviderType.GEMINI.name
+        val rawProvider = prefs[Keys.ACTIVE_PROVIDER] ?: AiProviderType.GEMINI_REST.name
         val resolvedProvider = if (rawProvider == "GEMINI_DEMO") {
-            AiProviderType.GEMINI
+            AiProviderType.GEMINI_REST
         } else {
-            runCatching { AiProviderType.valueOf(rawProvider) }.getOrDefault(AiProviderType.GEMINI)
+            runCatching { AiProviderType.valueOf(rawProvider) }.getOrDefault(AiProviderType.GEMINI_REST)
         }
         val paletteName = prefs[Keys.HOLOGRAM_PALETTE] ?: HologramThemePalette.CYAN_CORE.name
-        val captureModeName = prefs[Keys.VOICE_CAPTURE_MODE] ?: VoiceCaptureMode.INDEPENDENT_AUDIO.name
+        val captureModeName = prefs[Keys.VOICE_CAPTURE_MODE] ?: VoiceCaptureMode.SYSTEM_OFFLINE_FALLBACK.name
         return RaphaelSettings(
             userTitle = prefs[Keys.USER_TITLE] ?: "Monarca das Sombras",
             languageTag = prefs[Keys.LANGUAGE_TAG] ?: "pt-PT",
             activeProvider = resolvedProvider,
+            geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: "",
+            geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-2.5-flash",
+            groqApiKey = prefs[Keys.GROQ_API_KEY] ?: "",
+            groqModel = prefs[Keys.GROQ_MODEL] ?: "llama-3.3-70b-versatile",
+            openRouterApiKey = prefs[Keys.OPENROUTER_API_KEY] ?: "",
+            openRouterModel = prefs[Keys.OPENROUTER_MODEL] ?: "meta-llama/llama-3.3-70b-instruct:free",
+            mistralApiKey = prefs[Keys.MISTRAL_API_KEY] ?: "",
+            mistralModel = prefs[Keys.MISTRAL_MODEL] ?: "mistral-small-latest",
+            huggingFaceApiKey = prefs[Keys.HUGGINGFACE_API_KEY] ?: "",
+            huggingFaceModel = prefs[Keys.HUGGINGFACE_MODEL] ?: "Qwen/Qwen2.5-72B-Instruct",
             pollinationsApiKey = prefs[Keys.POLLINATIONS_KEY] ?: "",
             pollinationsTextModel = prefs[Keys.POLLINATIONS_TEXT_MODEL] ?: "openai",
             pollinationsImageModel = prefs[Keys.POLLINATIONS_IMAGE_MODEL] ?: "flux",
@@ -102,18 +147,24 @@ class RaphaelConfig(private val context: Context) {
             thirdPartyEndpoint = prefs[Keys.THIRD_PARTY_ENDPOINT] ?: "",
             thirdPartyApiKey = prefs[Keys.THIRD_PARTY_KEY] ?: "",
             thirdPartyModel = prefs[Keys.THIRD_PARTY_MODEL] ?: "",
+            neuralTtsEnabled = prefs[Keys.NEURAL_TTS_ENABLED] ?: false,
+            ttsApiEndpoint = prefs[Keys.TTS_API_ENDPOINT] ?: "",
+            ttsApiKey = prefs[Keys.TTS_API_KEY] ?: "",
+            ttsVoiceId = prefs[Keys.TTS_VOICE_ID] ?: "",
+            ttsModel = prefs[Keys.TTS_MODEL] ?: "tts-1",
             continuousListening = prefs[Keys.CONTINUOUS_LISTENING] ?: true,
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
             voiceOutputEnabled = prefs[Keys.VOICE_OUTPUT_ENABLED] ?: true,
-            voicePitch = prefs[Keys.VOICE_PITCH] ?: 0.78f,
-            voiceRate = prefs[Keys.VOICE_RATE] ?: 0.96f,
+            voicePitch = prefs[Keys.VOICE_PITCH] ?: 0.72f,
+            voiceRate = prefs[Keys.VOICE_RATE] ?: 1.02f,
             hologramPalette = runCatching { HologramThemePalette.valueOf(paletteName) }
                 .getOrDefault(HologramThemePalette.CYAN_CORE),
             confirmSensitiveActions = prefs[Keys.CONFIRM_SENSITIVE] ?: true,
             autoSpeakResponses = prefs[Keys.AUTO_SPEAK] ?: true,
-            roboticVoiceEnabled = prefs[Keys.ROBOTIC_VOICE] ?: true,
+            // Default FALSE so voice plays instantly via direct TTS with zero synthesizeToFile hang on 32-bit phones!
+            roboticVoiceEnabled = prefs[Keys.ROBOTIC_VOICE] ?: false,
             voiceCaptureMode = runCatching { VoiceCaptureMode.valueOf(captureModeName) }
-                .getOrDefault(VoiceCaptureMode.INDEPENDENT_AUDIO),
+                .getOrDefault(VoiceCaptureMode.SYSTEM_OFFLINE_FALLBACK),
             hideInstallSetupBanner = prefs[Keys.HIDE_INSTALL_SETUP_BANNER] ?: false
         )
     }
@@ -129,13 +180,28 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.USER_TITLE] = updated.userTitle
             prefs[Keys.LANGUAGE_TAG] = updated.languageTag
             prefs[Keys.ACTIVE_PROVIDER] = updated.activeProvider.name
-            prefs[Keys.POLLINATIONS_KEY] = updated.pollinationsApiKey
-            prefs[Keys.POLLINATIONS_TEXT_MODEL] = updated.pollinationsTextModel
-            prefs[Keys.POLLINATIONS_IMAGE_MODEL] = updated.pollinationsImageModel
-            prefs[Keys.THIRD_PARTY_NAME] = updated.thirdPartyName
-            prefs[Keys.THIRD_PARTY_ENDPOINT] = updated.thirdPartyEndpoint
-            prefs[Keys.THIRD_PARTY_KEY] = updated.thirdPartyApiKey
-            prefs[Keys.THIRD_PARTY_MODEL] = updated.thirdPartyModel
+            prefs[Keys.GEMINI_API_KEY] = updated.geminiApiKey.trim()
+            prefs[Keys.GEMINI_MODEL] = updated.geminiModel.trim().ifBlank { "gemini-2.5-flash" }
+            prefs[Keys.GROQ_API_KEY] = updated.groqApiKey.trim()
+            prefs[Keys.GROQ_MODEL] = updated.groqModel.trim().ifBlank { "llama-3.3-70b-versatile" }
+            prefs[Keys.OPENROUTER_API_KEY] = updated.openRouterApiKey.trim()
+            prefs[Keys.OPENROUTER_MODEL] = updated.openRouterModel.trim().ifBlank { "meta-llama/llama-3.3-70b-instruct:free" }
+            prefs[Keys.MISTRAL_API_KEY] = updated.mistralApiKey.trim()
+            prefs[Keys.MISTRAL_MODEL] = updated.mistralModel.trim().ifBlank { "mistral-small-latest" }
+            prefs[Keys.HUGGINGFACE_API_KEY] = updated.huggingFaceApiKey.trim()
+            prefs[Keys.HUGGINGFACE_MODEL] = updated.huggingFaceModel.trim().ifBlank { "Qwen/Qwen2.5-72B-Instruct" }
+            prefs[Keys.POLLINATIONS_KEY] = updated.pollinationsApiKey.trim()
+            prefs[Keys.POLLINATIONS_TEXT_MODEL] = updated.pollinationsTextModel.trim().ifBlank { "openai" }
+            prefs[Keys.POLLINATIONS_IMAGE_MODEL] = updated.pollinationsImageModel.trim().ifBlank { "flux" }
+            prefs[Keys.THIRD_PARTY_NAME] = updated.thirdPartyName.trim()
+            prefs[Keys.THIRD_PARTY_ENDPOINT] = updated.thirdPartyEndpoint.trim()
+            prefs[Keys.THIRD_PARTY_KEY] = updated.thirdPartyApiKey.trim()
+            prefs[Keys.THIRD_PARTY_MODEL] = updated.thirdPartyModel.trim()
+            prefs[Keys.NEURAL_TTS_ENABLED] = updated.neuralTtsEnabled
+            prefs[Keys.TTS_API_ENDPOINT] = updated.ttsApiEndpoint.trim()
+            prefs[Keys.TTS_API_KEY] = updated.ttsApiKey.trim()
+            prefs[Keys.TTS_VOICE_ID] = updated.ttsVoiceId.trim()
+            prefs[Keys.TTS_MODEL] = updated.ttsModel.trim().ifBlank { "tts-1" }
             prefs[Keys.CONTINUOUS_LISTENING] = updated.continuousListening
             prefs[Keys.WAKE_WORD_ENABLED] = updated.wakeWordEnabled
             prefs[Keys.VOICE_OUTPUT_ENABLED] = updated.voiceOutputEnabled

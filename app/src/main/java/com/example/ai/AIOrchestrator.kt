@@ -103,6 +103,48 @@ class AIOrchestrator(
     private val httpClient: OkHttpClient = defaultHttpClient()
 ) {
     private val geminiProvider = FirebaseGeminiProvider(context)
+    private val geminiRestProvider = GeminiRestProvider(context, httpClient)
+    private val groqProvider = OpenAiCompatibleProvider(
+        type = AiProviderType.GROQ,
+        displayName = "Groq",
+        endpointUrl = "https://api.groq.com/openai/v1/chat/completions",
+        keySelector = { it.groqApiKey },
+        modelSelector = { it.groqModel },
+        defaultModel = "llama-3.3-70b-versatile",
+        client = httpClient
+    )
+    private val openRouterProvider = OpenAiCompatibleProvider(
+        type = AiProviderType.OPENROUTER,
+        displayName = "OpenRouter",
+        endpointUrl = "https://openrouter.ai/api/v1/chat/completions",
+        keySelector = { it.openRouterApiKey },
+        modelSelector = { it.openRouterModel },
+        defaultModel = "meta-llama/llama-3.3-70b-instruct:free",
+        extraHeaders = mapOf(
+            "HTTP-Referer" to "https://github.com/sileniodasilva94-png/O-Louco-",
+            "X-Title" to "RAPHAEL AI 1988004"
+        ),
+        client = httpClient
+    )
+    private val mistralProvider = OpenAiCompatibleProvider(
+        type = AiProviderType.MISTRAL,
+        displayName = "Mistral AI",
+        endpointUrl = "https://api.mistral.ai/v1/chat/completions",
+        keySelector = { it.mistralApiKey },
+        modelSelector = { it.mistralModel },
+        defaultModel = "mistral-small-latest",
+        client = httpClient
+    )
+    private val huggingFaceProvider = OpenAiCompatibleProvider(
+        type = AiProviderType.HUGGINGFACE,
+        displayName = "Hugging Face",
+        endpointUrl = "https://router.huggingface.co/v1/chat/completions",
+        keySelector = { it.huggingFaceApiKey },
+        modelSelector = { it.huggingFaceModel },
+        defaultModel = "Qwen/Qwen2.5-72B-Instruct",
+        appContext = context,
+        client = httpClient
+    )
     private val pollinationsProvider = PollinationsProvider(httpClient)
     private val thirdPartyProvider = ThirdPartyProvider(httpClient)
 
@@ -112,10 +154,62 @@ class AIOrchestrator(
 
     fun isGeminiReady(): Boolean = geminiProvider.isAvailable()
 
-    private fun resolveProvider(settings: RaphaelSettings): AiProvider = when (settings.activeProvider) {
-        AiProviderType.GEMINI -> if (geminiProvider.isAvailable()) geminiProvider else pollinationsProvider
+    suspend fun testProviderConnection(
+        providerType: AiProviderType,
+        settings: RaphaelSettings
+    ): Pair<Boolean, String> {
+        val target = getProviderByType(providerType)
+        val res = target.generateText(
+            systemPrompt = "Responde apenas: OK ONLINE",
+            userPrompt = "Teste de ligação",
+            history = emptyList(),
+            settings = settings
+        )
+        return if (res.success) {
+            true to "Ligado com sucesso via ${res.providerName}!"
+        } else {
+            false to (res.errorMessage ?: "Falha ao ligar a ${target.displayName}.")
+        }
+    }
+
+    private fun getProviderByType(type: AiProviderType): AiProvider = when (type) {
+        AiProviderType.GEMINI_REST -> geminiRestProvider
+        AiProviderType.GROQ -> groqProvider
+        AiProviderType.OPENROUTER -> openRouterProvider
+        AiProviderType.MISTRAL -> mistralProvider
+        AiProviderType.HUGGINGFACE -> huggingFaceProvider
         AiProviderType.POLLINATIONS -> pollinationsProvider
+        AiProviderType.GEMINI -> geminiProvider
         AiProviderType.THIRD_PARTY -> thirdPartyProvider
+    }
+
+    private fun isProviderUsable(type: AiProviderType, settings: RaphaelSettings): Boolean = when (type) {
+        AiProviderType.GEMINI_REST -> geminiRestProvider.isConfigured(settings)
+        AiProviderType.GROQ -> groqProvider.isConfigured(settings)
+        AiProviderType.OPENROUTER -> openRouterProvider.isConfigured(settings)
+        AiProviderType.MISTRAL -> mistralProvider.isConfigured(settings)
+        AiProviderType.HUGGINGFACE -> huggingFaceProvider.isConfigured(settings)
+        AiProviderType.POLLINATIONS -> true
+        AiProviderType.GEMINI -> geminiProvider.isAvailable()
+        AiProviderType.THIRD_PARTY -> settings.thirdPartyEndpoint.isNotBlank() && settings.thirdPartyApiKey.isNotBlank()
+    }
+
+    private fun resolveProvider(settings: RaphaelSettings): AiProvider {
+        if (isProviderUsable(settings.activeProvider, settings)) {
+            return getProviderByType(settings.activeProvider)
+        }
+        val order = listOf(
+            AiProviderType.GEMINI_REST,
+            AiProviderType.GROQ,
+            AiProviderType.OPENROUTER,
+            AiProviderType.MISTRAL,
+            AiProviderType.HUGGINGFACE,
+            AiProviderType.THIRD_PARTY,
+            AiProviderType.GEMINI,
+            AiProviderType.POLLINATIONS
+        )
+        val firstReady = order.firstOrNull { isProviderUsable(it, settings) } ?: AiProviderType.POLLINATIONS
+        return getProviderByType(firstReady)
     }
 
     private fun buildSystemPrompt(
@@ -429,13 +523,20 @@ class AIOrchestrator(
         settings: RaphaelSettings,
         primary: AiProvider
     ): AiImageResult {
-        val first = primary.generateImage(prompt, settings)
-        if (first.success && first.imageUrl != null) return first
-        if (primary.type != AiProviderType.POLLINATIONS) {
-            val fallback = pollinationsProvider.generateImage(prompt, settings)
-            if (fallback.success && fallback.imageUrl != null) return fallback
+        val candidates = buildList {
+            add(primary)
+            if (geminiProvider.isAvailable() && primary.type != AiProviderType.GEMINI) add(geminiProvider)
+            if (huggingFaceProvider.isConfigured(settings) && primary.type != AiProviderType.HUGGINGFACE) add(huggingFaceProvider)
+            if (primary.type != AiProviderType.POLLINATIONS) add(pollinationsProvider)
+        }.distinctBy { it.type }
+
+        var lastResult: AiImageResult? = null
+        for (candidate in candidates) {
+            val res = candidate.generateImage(prompt, settings)
+            if (res.success && res.imageUrl != null) return res
+            lastResult = res
         }
-        return first
+        return lastResult ?: pollinationsProvider.generateImage(prompt, settings)
     }
 
     private suspend fun executeAutonomousMission(
@@ -532,9 +633,17 @@ class AIOrchestrator(
         settings: RaphaelSettings
     ): OrchestratorOutput {
         val provider = resolveProvider(settings)
-        var res = provider.analyzeImage(bitmap, question, settings)
-        if (!res.success && provider.type != AiProviderType.POLLINATIONS) {
-            res = pollinationsProvider.analyzeImage(bitmap, question, settings)
+        val candidates = buildList {
+            add(provider)
+            if (geminiRestProvider.isConfigured(settings)) add(geminiRestProvider)
+            if (geminiProvider.isAvailable()) add(geminiProvider)
+            add(pollinationsProvider)
+        }.distinctBy { it.type }
+
+        var res = AiTextResult(false, "", provider.displayName, errorMessage = "Nenhum provedor de visão disponível.")
+        for (candidate in candidates) {
+            res = candidate.analyzeImage(bitmap, question, settings)
+            if (res.success) break
         }
         val finalText = if (res.success) {
             memoryRepository.saveCreation(
@@ -681,18 +790,38 @@ class AIOrchestrator(
         history: List<Pair<String, String>>,
         settings: RaphaelSettings
     ): AiTextResult {
-        val firstAttempt = primary.generateText(systemPrompt, userPrompt, history, settings)
-        if (firstAttempt.success) return firstAttempt
-
-        // Always fall back to real cloud Pollinations AI if Gemini (e.g. uninitialized Firebase / App Check)
-        // or Third-Party provider fails so the user NEVER hits a dead end.
-        if (primary.type != AiProviderType.POLLINATIONS) {
-            val fallback = pollinationsProvider.generateText(systemPrompt, userPrompt, history, settings)
-            if (fallback.success) {
-                return fallback
+        // Connect EVERY configured free AI key into one automatic failover chain!
+        val chain = buildList {
+            add(primary)
+            val candidates = listOf(
+                AiProviderType.GEMINI_REST,
+                AiProviderType.GROQ,
+                AiProviderType.OPENROUTER,
+                AiProviderType.MISTRAL,
+                AiProviderType.HUGGINGFACE,
+                AiProviderType.THIRD_PARTY,
+                AiProviderType.GEMINI,
+                AiProviderType.POLLINATIONS
+            )
+            for (t in candidates) {
+                if (t != primary.type && isProviderUsable(t, settings)) {
+                    add(getProviderByType(t))
+                }
             }
+        }.distinctBy { it.type }
+
+        var lastError: AiTextResult? = null
+        for (candidate in chain) {
+            val attempt = candidate.generateText(systemPrompt, userPrompt, history, settings)
+            if (attempt.success) return attempt
+            lastError = attempt
         }
-        return firstAttempt
+        return lastError ?: AiTextResult(
+            success = false,
+            text = "",
+            providerName = primary.displayName,
+            errorMessage = "Nenhuma IA respondeu. Adicione uma chave grátis na aba IAs."
+        )
     }
 
     private fun normalize(input: String): String {

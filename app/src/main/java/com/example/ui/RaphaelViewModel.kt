@@ -127,6 +127,12 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
     private val _statusToast = MutableStateFlow<String?>(null)
     val statusToast: StateFlow<String?> = _statusToast.asStateFlow()
 
+    private val _aiTestResults = MutableStateFlow<Map<AiProviderType, Pair<Boolean, String>>>(emptyMap())
+    val aiTestResults: StateFlow<Map<AiProviderType, Pair<Boolean, String>>> = _aiTestResults.asStateFlow()
+
+    private val _aiTestingProviders = MutableStateFlow<Set<AiProviderType>>(emptySet())
+    val aiTestingProviders: StateFlow<Set<AiProviderType>> = _aiTestingProviders.asStateFlow()
+
     init {
         viewModelScope.launch {
             raphaelAI.initialize()
@@ -575,5 +581,86 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                 "Configuração de instalação reativada no ecrã inicial."
             }
         }
+    }
+
+    fun saveFreeAiProviderConfig(type: AiProviderType, apiKey: String, model: String) {
+        viewModelScope.launch {
+            val cleanKey = apiKey.trim()
+            val cleanModel = model.trim()
+            config.updateSettings { s ->
+                when (type) {
+                    AiProviderType.GEMINI_REST -> s.copy(
+                        geminiApiKey = cleanKey,
+                        geminiModel = cleanModel.ifBlank { "gemini-2.5-flash" }
+                    )
+                    AiProviderType.GROQ -> s.copy(
+                        groqApiKey = cleanKey,
+                        groqModel = cleanModel.ifBlank { "llama-3.3-70b-versatile" }
+                    )
+                    AiProviderType.OPENROUTER -> s.copy(
+                        openRouterApiKey = cleanKey,
+                        openRouterModel = cleanModel.ifBlank { "meta-llama/llama-3.3-70b-instruct:free" }
+                    )
+                    AiProviderType.MISTRAL -> s.copy(
+                        mistralApiKey = cleanKey,
+                        mistralModel = cleanModel.ifBlank { "mistral-small-latest" }
+                    )
+                    AiProviderType.HUGGINGFACE -> s.copy(
+                        huggingFaceApiKey = cleanKey,
+                        huggingFaceModel = cleanModel.ifBlank { "Qwen/Qwen2.5-72B-Instruct" }
+                    )
+                    AiProviderType.POLLINATIONS -> s.copy(
+                        pollinationsApiKey = cleanKey,
+                        pollinationsTextModel = cleanModel.ifBlank { "openai" }
+                    )
+                    else -> s
+                }
+            }
+            _statusToast.value = "${type.displayName.substringBefore(" (")} guardado e ligado ao chat principal."
+        }
+    }
+
+    fun testFreeAiProvider(type: AiProviderType, draftKey: String, draftModel: String) {
+        viewModelScope.launch {
+            _aiTestingProviders.value = _aiTestingProviders.value + type
+            try {
+                val base = config.currentSettings()
+                val k = draftKey.trim()
+                val m = draftModel.trim()
+                val patched = when (type) {
+                    AiProviderType.GEMINI_REST -> base.copy(geminiApiKey = k, geminiModel = m.ifBlank { "gemini-2.5-flash" })
+                    AiProviderType.GROQ -> base.copy(groqApiKey = k, groqModel = m.ifBlank { "llama-3.3-70b-versatile" })
+                    AiProviderType.OPENROUTER -> base.copy(openRouterApiKey = k, openRouterModel = m.ifBlank { "meta-llama/llama-3.3-70b-instruct:free" })
+                    AiProviderType.MISTRAL -> base.copy(mistralApiKey = k, mistralModel = m.ifBlank { "mistral-small-latest" })
+                    AiProviderType.HUGGINGFACE -> base.copy(huggingFaceApiKey = k, huggingFaceModel = m.ifBlank { "Qwen/Qwen2.5-72B-Instruct" })
+                    AiProviderType.POLLINATIONS -> base.copy(pollinationsApiKey = k, pollinationsTextModel = m.ifBlank { "openai" })
+                    else -> base
+                }
+                val result = orchestrator.testProviderConnection(type, patched)
+                _aiTestResults.value = _aiTestResults.value + (type to result)
+                _statusToast.value = result.second
+            } finally {
+                _aiTestingProviders.value = _aiTestingProviders.value - type
+            }
+        }
+    }
+
+    fun saveNeuralTtsConfig(enabled: Boolean, endpoint: String, apiKey: String, voiceId: String, model: String) {
+        viewModelScope.launch {
+            config.updateSettings {
+                it.copy(
+                    neuralTtsEnabled = enabled,
+                    ttsApiEndpoint = endpoint.trim(),
+                    ttsApiKey = apiKey.trim(),
+                    ttsVoiceId = voiceId.trim(),
+                    ttsModel = model.trim().ifBlank { "tts-1" }
+                )
+            }
+            _statusToast.value = if (enabled) "Voz neural ativada (com fallback instantâneo local)." else "Configuração de voz neural guardada."
+        }
+    }
+
+    fun openAndroidTtsSettings() {
+        RaphaelVoiceService.openAndroidTtsSettings(context)
     }
 }

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -53,6 +54,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
 import com.example.ui.RaphaelViewModel
+import com.example.ui.screens.AiHubScreen
 import com.example.ui.screens.HojeScreen
 import com.example.ui.screens.RaphaelHubScreen
 import com.example.ui.screens.SistemaScreen
@@ -69,6 +71,7 @@ sealed class RaphaelDestination(
 ) {
     data object Raphael : RaphaelDestination("raphael", "Raphael", Icons.Default.GraphicEq)
     data object Hoje : RaphaelDestination("hoje", "Hoje", Icons.Default.EventNote)
+    data object AiHub : RaphaelDestination("ias", "IAs", Icons.Default.Hub)
     data object Studio : RaphaelDestination("studio", "Criação", Icons.Default.AutoAwesome)
     data object Sistema : RaphaelDestination("sistema", "Sistema", Icons.Default.Tune)
 }
@@ -113,6 +116,8 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
     val researchReferenceImage by viewModel.researchReferenceImage.collectAsStateWithLifecycle()
     val mapResults by viewModel.mapResults.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
+    val aiTestResults by viewModel.aiTestResults.collectAsStateWithLifecycle()
+    val aiTestingProviders by viewModel.aiTestingProviders.collectAsStateWithLifecycle()
     val geminiDemoNoticeVisible by viewModel.geminiDemoNoticeVisible.collectAsStateWithLifecycle()
 
     val hasMicPermission = ContextCompat.checkSelfPermission(
@@ -166,6 +171,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
     val destinations = listOf(
         RaphaelDestination.Raphael,
         RaphaelDestination.Hoje,
+        RaphaelDestination.AiHub,
         RaphaelDestination.Studio,
         RaphaelDestination.Sistema
     )
@@ -298,6 +304,23 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                             )
                         }
 
+                        composable(RaphaelDestination.AiHub.route) {
+                            AiHubScreen(
+                                settings = settings,
+                                testResults = aiTestResults,
+                                testingProviders = aiTestingProviders,
+                                onSaveProviderConfig = viewModel::saveFreeAiProviderConfig,
+                                onSetActiveProvider = viewModel::updateProvider,
+                                onTestProvider = viewModel::testFreeAiProvider,
+                                onSaveThirdParty = viewModel::updateThirdPartyConfig,
+                                onSaveNeuralTts = viewModel::saveNeuralTtsConfig,
+                                onTestInstantVoice = {
+                                    viewModel.speakText("Sistemas online, ${settings.userTitle}. Voz do Raphael ativa e pronta para servir.")
+                                },
+                                onOpenAndroidTtsSettings = viewModel::openAndroidTtsSettings
+                            )
+                        }
+
                         composable(RaphaelDestination.Studio.route) {
                             StudioScreen(
                                 creations = creations,
@@ -380,7 +403,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onUpdateVoiceTuning = viewModel::updateVoiceTuning,
                                 onUpdateRoboticVoice = viewModel::updateRoboticVoice,
                                 onTestRoboticVoice = {
-                                    viewModel.speakText("Sistemas online, ${settings.userTitle}. Voz robótica do Raphael ativada e pronta para servir.")
+                                    viewModel.speakText("Sistemas online, ${settings.userTitle}. Voz do Raphael pronta para servir.")
                                 },
                                 onUpdateVoiceCaptureMode = viewModel::updateVoiceCaptureMode,
                                 onUpdatePalette = viewModel::updatePalette,
