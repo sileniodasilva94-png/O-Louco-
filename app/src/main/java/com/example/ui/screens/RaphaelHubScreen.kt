@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.ImageSearch
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -84,6 +85,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.ai.MissionStep
+import com.example.ai.maskApiKey
+import com.example.config.AiProviderType
 import com.example.config.RaphaelSettings
 import com.example.core.PendingSensitiveAction
 import com.example.data.ChatMessageEntity
@@ -122,7 +125,8 @@ fun RaphaelHubScreen(
     onDismissDemoNotice: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenAppPermissions: () -> Unit,
-    onDismissInstallSetup: () -> Unit
+    onDismissInstallSetup: () -> Unit,
+    onOpenChaveScreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -242,6 +246,66 @@ fun RaphaelHubScreen(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+            }
+
+            // Compact "Sua chave" bar right at app start (like screenshot: Gemini · ····ykug [Substituir])
+            val activeKeyRaw = when (settings.activeProvider) {
+                AiProviderType.GEMINI_REST -> settings.geminiApiKey
+                AiProviderType.OPENAI -> settings.openAiApiKey
+                AiProviderType.XAI_GROK -> settings.xaiApiKey
+                AiProviderType.OPENROUTER -> settings.openRouterApiKey
+                AiProviderType.GROQ -> settings.groqApiKey
+                AiProviderType.MISTRAL -> settings.mistralApiKey
+                AiProviderType.HUGGINGFACE -> settings.huggingFaceApiKey
+                else -> settings.geminiApiKey
+            }
+            val activeLabel = if (settings.activeProvider == AiProviderType.POLLINATIONS) {
+                if (settings.geminiApiKey.isNotBlank()) "Gemini" else "Pollinations"
+            } else {
+                settings.activeProvider.displayName
+            }
+            val hasActiveKey = activeKeyRaw.isNotBlank()
+            Surface(
+                onClick = onOpenChaveScreen,
+                shape = RoundedCornerShape(14.dp),
+                color = ElevatedHoloSurface,
+                border = BorderStroke(1.dp, if (hasActiveKey) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else HoloPanelBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 3.dp)
+                    .testTag("home_chave_pill")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Default.Key,
+                            contentDescription = "Chave API",
+                            tint = if (hasActiveKey) HoloEmerald else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (hasActiveKey) "$activeLabel · ${maskApiKey(activeKeyRaw)}"
+                            else "$activeLabel · Grátis (sem chave)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (hasActiveKey) "Substituir" else "Chave",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
 

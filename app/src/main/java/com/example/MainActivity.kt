@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +56,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
 import com.example.ui.RaphaelViewModel
 import com.example.ui.screens.AiHubScreen
+import com.example.ui.screens.ChaveScreen
 import com.example.ui.screens.HojeScreen
 import com.example.ui.screens.RaphaelHubScreen
 import com.example.ui.screens.SistemaScreen
@@ -74,6 +76,7 @@ sealed class RaphaelDestination(
     data object AiHub : RaphaelDestination("ias", "IAs", Icons.Default.Hub)
     data object Studio : RaphaelDestination("studio", "Criação", Icons.Default.AutoAwesome)
     data object Sistema : RaphaelDestination("sistema", "Sistema", Icons.Default.Tune)
+    data object Chave : RaphaelDestination("chave", "Chave", Icons.Default.Key)
 }
 
 class MainActivity : ComponentActivity() {
@@ -287,7 +290,8 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onOpenAppPermissions = {
                                     viewModel.executeDeviceAction { viewModel.deviceController.openAppPermissionSettings() }
                                 },
-                                onDismissInstallSetup = { viewModel.updateHideInstallSetupBanner(true) }
+                                onDismissInstallSetup = { viewModel.updateHideInstallSetupBanner(true) },
+                                onOpenChaveScreen = { navController.navigate(RaphaelDestination.Chave.route) }
                             )
                         }
 
@@ -309,14 +313,30 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 settings = settings,
                                 isTestingConnection = isTestingKeyless,
                                 lastConnectionStatus = keylessStatus,
+                                onSelectProvider = viewModel::updateProvider,
+                                onOpenChaveScreen = { navController.navigate(RaphaelDestination.Chave.route) },
                                 onSelectAreaModel = viewModel::selectKeylessAreaModel,
                                 onSelectVoiceEngine = viewModel::selectKeylessVoiceEngine,
                                 onSaveOptionalIntegrations = viewModel::saveOptionalIntegrations,
                                 onTestKeylessConnection = viewModel::testKeylessNetwork,
                                 onTestVoice = {
-                                    viewModel.speakText("Sistemas online, ${settings.userTitle}. Todos os motores sem chave do Raphael estão prontos.")
+                                    viewModel.speakText("Sistemas online, ${settings.userTitle}. Todos os motores do Raphael estão prontos.")
                                 },
                                 onOpenAndroidTtsSettings = viewModel::openAndroidTtsSettings
+                            )
+                        }
+
+                        composable(RaphaelDestination.Chave.route) {
+                            ChaveScreen(
+                                settings = settings,
+                                isTesting = isTestingKeyless,
+                                testStatus = keylessStatus,
+                                onBack = { navController.popBackStack() },
+                                onSelectProvider = viewModel::updateProvider,
+                                onSaveProviderKey = viewModel::saveProviderKeyOnly,
+                                onSaveWebSearchKey = viewModel::saveWebSearchKey,
+                                onTestActiveProvider = viewModel::testActiveProvider,
+                                onOpenAiCatalog = { navigateTo(RaphaelDestination.AiHub) }
                             )
                         }
 

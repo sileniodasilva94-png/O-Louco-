@@ -601,6 +601,14 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                         geminiApiKey = cleanKey,
                         geminiModel = cleanModel.ifBlank { "gemini-2.5-flash" }
                     )
+                    AiProviderType.OPENAI -> s.copy(
+                        openAiApiKey = cleanKey,
+                        openAiModel = cleanModel.ifBlank { "gpt-4o-mini" }
+                    )
+                    AiProviderType.XAI_GROK -> s.copy(
+                        xaiApiKey = cleanKey,
+                        xaiModel = cleanModel.ifBlank { "grok-2-latest" }
+                    )
                     AiProviderType.GROQ -> s.copy(
                         groqApiKey = cleanKey,
                         groqModel = cleanModel.ifBlank { "llama-3.3-70b-versatile" }
@@ -628,6 +636,55 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun saveProviderKeyOnly(type: AiProviderType, apiKey: String) {
+        viewModelScope.launch {
+            val cleanKey = apiKey.trim()
+            config.updateSettings { s ->
+                when (type) {
+                    AiProviderType.GEMINI_REST -> s.copy(geminiApiKey = cleanKey)
+                    AiProviderType.OPENAI -> s.copy(openAiApiKey = cleanKey)
+                    AiProviderType.XAI_GROK -> s.copy(xaiApiKey = cleanKey)
+                    AiProviderType.OPENROUTER -> s.copy(openRouterApiKey = cleanKey)
+                    AiProviderType.GROQ -> s.copy(groqApiKey = cleanKey)
+                    AiProviderType.MISTRAL -> s.copy(mistralApiKey = cleanKey)
+                    AiProviderType.HUGGINGFACE -> s.copy(huggingFaceApiKey = cleanKey)
+                    else -> s
+                }
+            }
+            _statusToast.value = if (cleanKey.isNotBlank()) {
+                "Chave de ${type.displayName} guardada no telemóvel."
+            } else {
+                "Chave de ${type.displayName} removida."
+            }
+        }
+    }
+
+    fun saveWebSearchKey(apiKey: String) {
+        viewModelScope.launch {
+            val clean = apiKey.trim()
+            config.updateSettings { it.copy(webSearchApiKey = clean) }
+            _statusToast.value = if (clean.isNotBlank()) {
+                "Chave de busca na web guardada."
+            } else {
+                "Chave de busca na web removida (usando Wikipédia + DuckDuckGo)."
+            }
+        }
+    }
+
+    fun testActiveProvider() {
+        viewModelScope.launch {
+            _isTestingKeyless.value = true
+            try {
+                val s = config.currentSettings()
+                val res = orchestrator.testProviderConnection(s.activeProvider, s)
+                _keylessStatus.value = res
+                _statusToast.value = res.second
+            } finally {
+                _isTestingKeyless.value = false
+            }
+        }
+    }
+
     fun testFreeAiProvider(type: AiProviderType, draftKey: String, draftModel: String) {
         viewModelScope.launch {
             _aiTestingProviders.value = _aiTestingProviders.value + type
@@ -637,6 +694,8 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                 val m = draftModel.trim()
                 val patched = when (type) {
                     AiProviderType.GEMINI_REST -> base.copy(geminiApiKey = k, geminiModel = m.ifBlank { "gemini-2.5-flash" })
+                    AiProviderType.OPENAI -> base.copy(openAiApiKey = k, openAiModel = m.ifBlank { "gpt-4o-mini" })
+                    AiProviderType.XAI_GROK -> base.copy(xaiApiKey = k, xaiModel = m.ifBlank { "grok-2-latest" })
                     AiProviderType.GROQ -> base.copy(groqApiKey = k, groqModel = m.ifBlank { "llama-3.3-70b-versatile" })
                     AiProviderType.OPENROUTER -> base.copy(openRouterApiKey = k, openRouterModel = m.ifBlank { "meta-llama/llama-3.3-70b-instruct:free" })
                     AiProviderType.MISTRAL -> base.copy(mistralApiKey = k, mistralModel = m.ifBlank { "mistral-small-latest" })

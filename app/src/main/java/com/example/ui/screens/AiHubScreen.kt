@@ -4,8 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -23,10 +25,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WifiTethering
@@ -36,6 +41,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -48,15 +54,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.SubcomposeAsyncImage
+import com.example.R
 import com.example.ai.FreeAiCatalog
 import com.example.ai.KeylessArea
 import com.example.ai.KeylessEngineEntry
+import com.example.ai.countConfiguredAiKeys
+import com.example.config.AiProviderType
 import com.example.config.KeylessVoiceEngine
 import com.example.config.RaphaelSettings
 import com.example.ui.theme.AbyssalVoid
@@ -68,15 +83,16 @@ import com.example.ui.theme.HoloPanelBorder
 import com.example.ui.theme.HoloViolet
 
 /**
- * Pure ZERO-KEY AI Hub screen.
- * Every area (Conversa, Imagens, Pesquisa, Código, Escrita & PDF, Tradução, Música, Vídeo, Voz)
- * is assigned 2–4 real keyless engines/options with NO API keys anywhere.
+ * Rich visual catalog of 40+ AIs with generated category banners, Coil-loaded official
+ * brand logos with custom glowing monogram fallbacks, search bar, and one-tap switching.
  */
 @Composable
 fun AiHubScreen(
     settings: RaphaelSettings,
     isTestingConnection: Boolean,
     lastConnectionStatus: Pair<Boolean, String>?,
+    onSelectProvider: (AiProviderType) -> Unit = {},
+    onOpenChaveScreen: () -> Unit = {},
     onSelectAreaModel: (KeylessArea, String) -> Unit,
     onSelectVoiceEngine: (KeylessVoiceEngine) -> Unit,
     onSaveOptionalIntegrations: (
@@ -96,6 +112,7 @@ fun AiHubScreen(
 ) {
     val context = LocalContext.current
     var selectedArea by remember { mutableStateOf(KeylessArea.TODAS) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val openUrl: (String) -> Unit = { url ->
         runCatching {
@@ -106,63 +123,91 @@ fun AiHubScreen(
         }
     }
 
-    val areasToDisplay = remember(selectedArea) {
-        if (selectedArea == KeylessArea.TODAS) {
+    val areasToDisplay = remember(selectedArea, searchQuery) {
+        val allAreas = if (selectedArea == KeylessArea.TODAS) {
             KeylessArea.entries.filter { it != KeylessArea.TODAS }
         } else {
             listOf(selectedArea)
         }
+        allAreas.filter { FreeAiCatalog.search(it, searchQuery).isNotEmpty() }
     }
+
+    val configuredKeysCount = remember(settings) { countConfiguredAiKeys(settings) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(AbyssalVoid, DeepSpaceSurface, AbyssalVoid)))
     ) {
+        // Header + quick Chave & Rede controls
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Text(
-                text = "IAs SEM CHAVE (PRONTAS)",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "Cada função já tem 2 a 4 motores gratuitos sem API key e com troca automática",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(8.dp))
             Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "GALERIA DE IAs",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "${FreeAiCatalog.engines.size} IAs com imagens • Ativa: ${settings.activeProvider.displayName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Button(
+                    onClick = onOpenChaveScreen,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.testTag("aihub_open_chave_btn")
+                ) {
+                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (configuredKeysCount > 0) "Chave ($configuredKeysCount)" else "Chave")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = HoloEmerald.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, HoloEmerald)
-                ) {
-                    Text(
-                        text = "ZERO CHAVES • ZERO LOGIN",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = HoloEmerald,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Procurar IA (Gemini, Grok, Kling, Suno...)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Limpar pesquisa", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f).testTag("aihub_search_input")
+                )
                 OutlinedButton(
                     onClick = onTestKeylessConnection,
                     enabled = !isTestingConnection,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("test_keyless_btn")
                 ) {
                     if (isTestingConnection) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("A testar...")
                     } else {
-                        Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Testar Rede")
+                        Icon(Icons.Default.WifiTethering, contentDescription = "Testar Rede", modifier = Modifier.size(18.dp))
                     }
                 }
             }
+
             if (lastConnectionStatus != null) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -193,41 +238,21 @@ fun AiHubScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
         ) {
+            if (areasToDisplay.isEmpty()) {
+                item(key = "empty_search") {
+                    Text(
+                        text = "Nenhuma IA encontrada para \"$searchQuery\".",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 24.dp)
+                    )
+                }
+            }
+
             areasToDisplay.forEach { area ->
-                item(key = "header_${area.name}") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = area.label.uppercase(),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (area == KeylessArea.VIDEO || area == KeylessArea.MUSICA) HoloViolet
-                                else MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = area.summary,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = area.badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
+                // Category visual banner art header
+                item(key = "banner_${area.name}") {
+                    AreaVisualBanner(area = area)
                 }
 
                 // Special interactive Voice Selector right inside VOZ section
@@ -242,22 +267,35 @@ fun AiHubScreen(
                     }
                 }
 
-                val areaEngines = FreeAiCatalog.byArea(area)
+                val areaEngines = FreeAiCatalog.search(area, searchQuery)
                 items(areaEngines, key = { it.id }) { engine ->
                     val isSelectedPrimary = isEngineSelectedPrimary(engine, settings)
-                    KeylessEngineCard(
+                    val isProviderConfigured = isProviderKeyConfigured(engine.providerType, settings)
+                    AiVisualCard(
                         entry = engine,
                         isSelectedPrimary = isSelectedPrimary,
-                        onSelectPrimary = {
-                            val modelId = engine.selectableModelId ?: return@KeylessEngineCard
-                            onSelectAreaModel(engine.area, modelId)
+                        isProviderConfigured = isProviderConfigured,
+                        onSelectOrConfigure = {
+                            val pt = engine.providerType
+                            if (pt != null && pt != AiProviderType.POLLINATIONS) {
+                                if (isProviderConfigured) {
+                                    onSelectProvider(pt)
+                                } else {
+                                    onOpenChaveScreen()
+                                }
+                            } else if (engine.selectableModelId != null) {
+                                onSelectAreaModel(engine.area, engine.selectableModelId)
+                                if (pt == AiProviderType.POLLINATIONS) {
+                                    onSelectProvider(AiProviderType.POLLINATIONS)
+                                }
+                            }
                         },
                         onOpenExternal = { url -> openUrl(url) }
                     )
                 }
             }
 
-            // Collapsible Optional Power Integrations (Gemini, Groq, OpenRouter, Ollama, Hugging Face, Edge-TTS, ElevenLabs)
+            // Collapsible Advanced Optional Endpoints (Ollama / Edge-TTS / ElevenLabs / HF)
             item(key = "optional_integrations_panel") {
                 OptionalIntegrationsCard(
                     settings = settings,
@@ -266,6 +304,259 @@ fun AiHubScreen(
             }
 
             item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun AreaVisualBanner(area: KeylessArea) {
+    val bannerRes = remember(area) {
+        when (area) {
+            KeylessArea.CONVERSA, KeylessArea.CODIGO -> R.drawable.img_ai_chat_banner_1797648626737
+            KeylessArea.IMAGEM, KeylessArea.ESCRITA, KeylessArea.TRADUCAO -> R.drawable.img_ai_media_banner_1797648627568
+            KeylessArea.VIDEO, KeylessArea.MUSICA, KeylessArea.VOZ -> R.drawable.img_ai_video_banner_1797648626866
+            else -> R.drawable.img_neural_banner_1797476456975
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(92.dp)
+            .padding(top = 6.dp)
+            .clip(RoundedCornerShape(16.dp))
+    ) {
+        Image(
+            painter = painterResource(id = bannerRes),
+            contentDescription = area.label,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color(0xD9050912),
+                            Color(0x99050912),
+                            Color(0x33050912)
+                        )
+                    )
+                )
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = area.label.uppercase(),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+                Text(
+                    text = area.summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFD5E3F5),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+            ) {
+                Text(
+                    text = area.badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiVisualCard(
+    entry: KeylessEngineEntry,
+    isSelectedPrimary: Boolean,
+    isProviderConfigured: Boolean,
+    onSelectOrConfigure: () -> Unit,
+    onOpenExternal: (String) -> Unit
+) {
+    val accent = remember(entry.brandColorHex) { Color(entry.brandColorHex) }
+    val canSwitch = entry.selectableModelId != null || entry.providerType != null
+    val needsKeyFirst = entry.providerType != null &&
+        entry.providerType != AiProviderType.POLLINATIONS &&
+        !isProviderConfigured
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
+        border = BorderStroke(
+            width = if (isSelectedPrimary) 1.5.dp else 1.dp,
+            color = if (isSelectedPrimary) HoloEmerald else accent.copy(alpha = 0.35f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("engine_card_${entry.id}")
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Visual AI Logo Image with glowing monogram fallback (zero blank boxes offline!)
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(accent.copy(alpha = 0.28f), AbyssalVoid)
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val logoUrl = entry.logoUrl
+                    if (logoUrl != null) {
+                        SubcomposeAsyncImage(
+                            model = logoUrl,
+                            contentDescription = "Logotipo ${entry.name}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                            loading = {
+                                Text(
+                                    text = entry.monogram,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = accent
+                                )
+                            },
+                            error = {
+                                Text(
+                                    text = entry.monogram,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = accent
+                                )
+                            }
+                        )
+                    } else {
+                        Text(
+                            text = entry.monogram,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = accent
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = entry.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = when {
+                                isSelectedPrimary -> HoloEmerald.copy(alpha = 0.2f)
+                                isProviderConfigured -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                else -> accent.copy(alpha = 0.14f)
+                            }
+                        ) {
+                            Text(
+                                text = when {
+                                    isSelectedPrimary -> "ATIVA"
+                                    isProviderConfigured -> "CHAVE OK"
+                                    else -> entry.roleLabel
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when {
+                                    isSelectedPrimary -> HoloEmerald
+                                    isProviderConfigured -> MaterialTheme.colorScheme.primary
+                                    else -> if (entry.isBuiltIn) HoloEmerald else HoloViolet
+                                },
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = entry.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (canSwitch) {
+                    if (isSelectedPrimary) {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Ativa no App", maxLines = 1)
+                        }
+                    } else {
+                        Button(
+                            onClick = onSelectOrConfigure,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (needsKeyFirst) {
+                                Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Colocar Chave", maxLines = 1)
+                            } else {
+                                Text("Usar esta IA", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                if (entry.externalUrl != null) {
+                    OutlinedButton(
+                        onClick = { onOpenExternal(entry.externalUrl) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (entry.isBuiltIn) "Site / Chave" else "Abrir Site", maxLines = 1)
+                    }
+                }
+            }
         }
     }
 }
@@ -302,12 +593,12 @@ private fun OptionalIntegrationsCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = "Opcionais (Gemini / Groq / Ollama / ElevenLabs)",
+                            text = "Configurações Avançadas (Ollama / Vozes)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Não obrigatório — se preencher algum, ele entra em 1º lugar automaticamente",
+                            text = "Ollama Local, Hugging Face FLUX, Edge-TTS e ElevenLabs",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -327,30 +618,6 @@ private fun OptionalIntegrationsCard(
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
-                        value = geminiKey,
-                        onValueChange = { geminiKey = it },
-                        label = { Text("Google AI Studio (Gemini) — opcional") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = groqKey,
-                        onValueChange = { groqKey = it },
-                        label = { Text("Groq (Llama 3.3 ultra-rápido) — opcional") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = openRouterKey,
-                        onValueChange = { openRouterKey = it },
-                        label = { Text("OpenRouter (:free) — opcional") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
                         value = ollamaUrl,
                         onValueChange = { ollamaUrl = it },
                         label = { Text("Ollama Local (URL HTTPS ex: Tailscale)") },
@@ -367,7 +634,7 @@ private fun OptionalIntegrationsCard(
                     OutlinedTextField(
                         value = hfKey,
                         onValueChange = { hfKey = it },
-                        label = { Text("Hugging Face Token (Imagens FLUX) — opcional") },
+                        label = { Text("Hugging Face Token (Imagens FLUX)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -382,7 +649,7 @@ private fun OptionalIntegrationsCard(
                     OutlinedTextField(
                         value = elevenKey,
                         onValueChange = { elevenKey = it },
-                        label = { Text("ElevenLabs API Key — opcional") },
+                        label = { Text("ElevenLabs API Key") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -400,95 +667,7 @@ private fun OptionalIntegrationsCard(
                         },
                         modifier = Modifier.fillMaxWidth().testTag("save_optional_integrations_btn")
                     ) {
-                        Text("Guardar Opcionais")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun KeylessEngineCard(
-    entry: KeylessEngineEntry,
-    isSelectedPrimary: Boolean,
-    onSelectPrimary: () -> Unit,
-    onOpenExternal: (String) -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
-        border = BorderStroke(
-            width = if (isSelectedPrimary) 1.5.dp else 1.dp,
-            color = if (isSelectedPrimary) HoloEmerald else HoloPanelBorder
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("engine_card_${entry.id}")
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = entry.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (entry.isBuiltIn) HoloEmerald.copy(alpha = 0.14f) else HoloViolet.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = entry.roleLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (entry.isBuiltIn) HoloEmerald else HoloViolet,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            Text(
-                text = entry.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (entry.selectableModelId != null) {
-                    if (isSelectedPrimary) {
-                        Button(
-                            onClick = {},
-                            enabled = false,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Principal Ativo")
-                        }
-                    } else {
-                        Button(
-                            onClick = onSelectPrimary,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Definir Principal")
-                        }
-                    }
-                }
-
-                if (entry.externalUrl != null) {
-                    OutlinedButton(
-                        onClick = { onOpenExternal(entry.externalUrl) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (entry.isBuiltIn) "Site Oficial" else "Abrir Sem Login")
+                        Text("Guardar Avançados")
                     }
                 }
             }
@@ -517,7 +696,7 @@ private fun KeylessVoiceSelectorCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "ESCOLHER VOZ PRINCIPAL (SEM CHAVE)",
+                    text = "ESCOLHER VOZ PRINCIPAL",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -585,10 +764,28 @@ private fun KeylessVoiceSelectorCard(
     }
 }
 
+private fun isProviderKeyConfigured(type: AiProviderType?, settings: RaphaelSettings): Boolean = when (type) {
+    AiProviderType.GEMINI_REST -> settings.geminiApiKey.isNotBlank()
+    AiProviderType.OPENAI -> settings.openAiApiKey.isNotBlank()
+    AiProviderType.XAI_GROK -> settings.xaiApiKey.isNotBlank()
+    AiProviderType.OPENROUTER -> settings.openRouterApiKey.isNotBlank()
+    AiProviderType.GROQ -> settings.groqApiKey.isNotBlank()
+    AiProviderType.MISTRAL -> settings.mistralApiKey.isNotBlank()
+    AiProviderType.HUGGINGFACE -> settings.huggingFaceApiKey.isNotBlank()
+    else -> false
+}
+
 private fun isEngineSelectedPrimary(entry: KeylessEngineEntry, settings: RaphaelSettings): Boolean {
+    if (entry.providerType != null && entry.area == KeylessArea.CONVERSA) {
+        if (entry.providerType == AiProviderType.POLLINATIONS) {
+            return settings.activeProvider == AiProviderType.POLLINATIONS &&
+                settings.chatModelPrimary == (entry.selectableModelId ?: "openai")
+        }
+        return settings.activeProvider == entry.providerType
+    }
     val id = entry.selectableModelId ?: return false
     return when (entry.area) {
-        KeylessArea.CONVERSA -> settings.chatModelPrimary == id
+        KeylessArea.CONVERSA -> settings.activeProvider == AiProviderType.POLLINATIONS && settings.chatModelPrimary == id
         KeylessArea.CODIGO -> settings.codeModelPrimary == id
         KeylessArea.IMAGEM -> settings.imageModelPrimary == id
         else -> false

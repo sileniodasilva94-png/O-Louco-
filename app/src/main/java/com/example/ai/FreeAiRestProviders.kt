@@ -333,6 +333,79 @@ object KeylessAiEngines {
             AiTextResult(false, "", label, errorMessage = e.localizedMessage)
         }
     }
+
+    /**
+     * Whole-web search using optional user-provided key (supports Tavily "tvly-..." or Brave Search API).
+     */
+    suspend fun searchWebWithKey(
+        client: OkHttpClient,
+        query: String,
+        apiKey: String
+    ): List<ResearchSource> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isBlank()) return@withContext emptyList()
+        val results = mutableListOf<ResearchSource>()
+        if (cleanKey.startsWith("tvly-", ignoreCase = true)) {
+            runCatching {
+                val payload = JSONObject().apply {
+                    put("api_key", cleanKey)
+                    put("query", query)
+                    put("search_depth", "basic")
+                    put("include_images", true)
+                    put("max_results", 5)
+                }.toString()
+                val req = Request.Builder()
+                    .url("https://api.tavily.com/search")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val json = JSONObject(resp.body?.string().orEmpty())
+                        val imgs = json.optJSONArray("images")
+                        val arr = json.optJSONArray("results") ?: return@use
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.getJSONObject(i)
+                            val title = obj.optString("title").trim()
+                            val url = obj.optString("url").trim()
+                            val snippet = obj.optString("content").trim().take(280)
+                            val imgUrl = if (imgs != null && i < imgs.length()) imgs.optString(i).takeIf { it.startsWith("http") } else null
+                            if (title.isNotBlank() && url.startsWith("http")) {
+                                results.add(ResearchSource(title, snippet, url, imgUrl))
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Brave Search API fallback
+            runCatching {
+                val enc = URLEncoder.encode(query, "UTF-8")
+                val req = Request.Builder()
+                    .url("https://api.search.brave.com/res/v1/web/search?q=$enc&count=5")
+                    .addHeader("Accept", "application/json")
+                    .addHeader("X-Subscription-Token", cleanKey)
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val json = JSONObject(resp.body?.string().orEmpty())
+                        val arr = json.optJSONObject("web")?.optJSONArray("results") ?: return@use
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.getJSONObject(i)
+                            val title = obj.optString("title").trim()
+                            val url = obj.optString("url").trim()
+                            val snippet = obj.optString("description").trim().take(280)
+                            val thumb = obj.optJSONObject("thumbnail")?.optString("src")?.takeIf { it.startsWith("http") }
+                            if (title.isNotBlank() && url.startsWith("http")) {
+                                results.add(ResearchSource(title, snippet, url, thumb))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        results
+    }
 }
 
 /**
@@ -353,6 +426,21 @@ class GeminiRestProvider(
         userPrompt: String,
         history: List<Pair<String, String>>,
         settings: RaphaelSettings
+    ): AiTextResult = generateTextInternal(systemPrompt, userPrompt, history, settings, useGoogleSearchGrounding = false)
+
+    suspend fun generateTextWithGrounding(
+        systemPrompt: String,
+        userPrompt: String,
+        history: List<Pair<String, String>>,
+        settings: RaphaelSettings
+    ): AiTextResult = generateTextInternal(systemPrompt, userPrompt, history, settings, useGoogleSearchGrounding = true)
+
+    private suspend fun generateTextInternal(
+        systemPrompt: String,
+        userPrompt: String,
+        history: List<Pair<String, String>>,
+        settings: RaphaelSettings,
+        useGoogleSearchGrounding: Boolean
     ): AiTextResult = withContext(Dispatchers.IO) {
         val apiKey = settings.geminiApiKey.trim()
         if (apiKey.isEmpty()) return@withContext AiTextResult(false, "", displayName, errorMessage = "Sem chave.")
@@ -373,18 +461,26 @@ class GeminiRestProvider(
                     put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
                 })
             }
-            val payload = JSONObject().apply {
+            val payloadObj = JSONObject().apply {
                 put("systemInstruction", JSONObject().apply {
                     put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
                 })
                 put("contents", contents)
-            }.toString()
-            val req = Request.Builder().url(url).post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+                if (useGoogleSearchGrounding) {
+                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                }
+            }
+            val req = Request.Builder().url(url)
+                .post(payloadObj.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 val text = if (resp.isSuccessful) parseGeminiRestText(raw) else ""
-                if (text.isNotBlank()) AiTextResult(true, text, displayName)
-                else AiTextResult(false, "", displayName, errorMessage = "HTTP ${resp.code}")
+                if (text.isNotBlank()) AiTextResult(true, text, if (useGoogleSearchGrounding) "Gemini + Search" else displayName)
+                else if (useGoogleSearchGrounding) {
+                    // Retry gracefully without search grounding if free tier rejects google_search tool
+                    return@withContext generateTextInternal(systemPrompt, userPrompt, history, settings, false)
+                } else AiTextResult(false, "", displayName, errorMessage = "HTTP ${resp.code}")
             }
         } catch (e: Exception) {
             AiTextResult(false, "", displayName, errorMessage = e.localizedMessage)
@@ -505,4 +601,20 @@ private fun scaleBitmapCompact(bitmap: Bitmap, maxDim: Int): Bitmap {
     )
 }
 
-fun countConfiguredAiKeys(settings: RaphaelSettings): Int = 0
+fun maskApiKey(raw: String): String {
+    val clean = raw.trim()
+    if (clean.isEmpty()) return "Sem chave"
+    return if (clean.length <= 4) "····$clean" else "····${clean.takeLast(4)}"
+}
+
+fun countConfiguredAiKeys(settings: RaphaelSettings): Int = listOf(
+    settings.geminiApiKey,
+    settings.openAiApiKey,
+    settings.xaiApiKey,
+    settings.openRouterApiKey,
+    settings.groqApiKey,
+    settings.mistralApiKey,
+    settings.huggingFaceApiKey,
+    settings.webSearchApiKey,
+    settings.elevenLabsApiKey
+).count { it.isNotBlank() }

@@ -1,0 +1,571 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.WifiTethering
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ai.maskApiKey
+import com.example.config.AiProviderType
+import com.example.config.RaphaelSettings
+import com.example.ui.theme.AbyssalVoid
+import com.example.ui.theme.DeepSpaceSurface
+import com.example.ui.theme.ElevatedHoloSurface
+import com.example.ui.theme.HoloCrimson
+import com.example.ui.theme.HoloEmerald
+import com.example.ui.theme.HoloPanelBorder
+
+private val KeyPillBlue = Color(0xFF3B82F6)
+
+private data class ChaveProviderOption(
+    val type: AiProviderType,
+    val chipLabel: String,
+    val keyPageUrl: String?,
+    val description: String,
+    val placeholderHint: String
+)
+
+private val ChaveProviderOptions = listOf(
+    ChaveProviderOption(
+        type = AiProviderType.GEMINI_REST,
+        chipLabel = "Gemini",
+        keyPageUrl = "https://aistudio.google.com/apikey",
+        description = "O padrão. Mesma chave das chamadas de voz, e o único que pode usar o Google Search grounding.",
+        placeholderHint = "AIza..."
+    ),
+    ChaveProviderOption(
+        type = AiProviderType.OPENAI,
+        chipLabel = "OpenAI",
+        keyPageUrl = "https://platform.openai.com/api-keys",
+        description = "Usa modelos GPT-4o / GPT-4o-mini diretamente com a sua chave da OpenAI.",
+        placeholderHint = "sk-..."
+    ),
+    ChaveProviderOption(
+        type = AiProviderType.XAI_GROK,
+        chipLabel = "xAI Grok",
+        keyPageUrl = "https://console.x.ai",
+        description = "Usa os modelos Grok da xAI com respostas rápidas e contexto atualizado.",
+        placeholderHint = "xai-..."
+    ),
+    ChaveProviderOption(
+        type = AiProviderType.OPENROUTER,
+        chipLabel = "OpenRouter",
+        keyPageUrl = "https://openrouter.ai/keys",
+        description = "Acesso a dezenas de modelos (incluindo opções :free) com uma única chave.",
+        placeholderHint = "sk-or-v1-..."
+    ),
+    ChaveProviderOption(
+        type = AiProviderType.GROQ,
+        chipLabel = "Groq",
+        keyPageUrl = "https://console.groq.com/keys",
+        description = "Plano grátis com velocidade absurda em Llama 3.3 e Mixtral.",
+        placeholderHint = "gsk_..."
+    ),
+    ChaveProviderOption(
+        type = AiProviderType.POLLINATIONS,
+        chipLabel = "Grátis (Sem chave)",
+        keyPageUrl = "https://pollinations.ai",
+        description = "Pollinations AI pronto a usar imediatamente sem qualquer chave de API.",
+        placeholderHint = ""
+    )
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ChaveScreen(
+    settings: RaphaelSettings,
+    isTesting: Boolean,
+    testStatus: Pair<Boolean, String>?,
+    onBack: () -> Unit,
+    onSelectProvider: (AiProviderType) -> Unit,
+    onSaveProviderKey: (AiProviderType, String) -> Unit,
+    onSaveWebSearchKey: (String) -> Unit,
+    onTestActiveProvider: () -> Unit,
+    onOpenAiCatalog: () -> Unit
+) {
+    val context = LocalContext.current
+    var editingProvider by remember { mutableStateOf<AiProviderType?>(null) }
+    var editingWebSearch by remember { mutableStateOf(false) }
+
+    val openUrl: (String) -> Unit = { url ->
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    val selectedOption = remember(settings.activeProvider) {
+        ChaveProviderOptions.find { it.type == settings.activeProvider } ?: ChaveProviderOptions.first()
+    }
+
+    val keyFor: (AiProviderType) -> String = { type ->
+        when (type) {
+            AiProviderType.GEMINI_REST -> settings.geminiApiKey
+            AiProviderType.OPENAI -> settings.openAiApiKey
+            AiProviderType.XAI_GROK -> settings.xaiApiKey
+            AiProviderType.OPENROUTER -> settings.openRouterApiKey
+            AiProviderType.GROQ -> settings.groqApiKey
+            AiProviderType.MISTRAL -> settings.mistralApiKey
+            AiProviderType.HUGGINGFACE -> settings.huggingFaceApiKey
+            else -> ""
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0A0C10))
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+    ) {
+        // Minimal top header mirroring "< Chave"
+        Box(modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .testTag("chave_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Voltar",
+                    tint = Color.White
+                )
+            }
+            Text(
+                text = "Chave",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Section 1: Sua chave (Primary Gemini key pill)
+        Text(
+            text = "Sua chave",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        KeyPillRow(
+            label = "Gemini",
+            maskedValue = maskApiKey(settings.geminiApiKey),
+            hasKey = settings.geminiApiKey.isNotBlank(),
+            actionLabel = if (settings.geminiApiKey.isNotBlank()) "Substituir" else "Adicionar",
+            testTag = "chave_gemini_pill",
+            onClick = { editingProvider = AiProviderType.GEMINI_REST }
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "Chamadas de voz e o núcleo principal usam o Google Gemini quando configurado. Respostas digitadas e trabalho em segundo plano vão para o provedor escolhido abaixo.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color(0xFFA0A8B8),
+            lineHeight = 20.sp
+        )
+
+        Spacer(modifier = Modifier.height(22.dp))
+        HorizontalDivider(color = Color(0xFF1F2430))
+        Spacer(modifier = Modifier.height(22.dp))
+
+        // Section 2: Provedor de modelo (opcional)
+        Text(
+            text = "Provedor de modelo (opcional)",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "Trabalho em segundo plano: memória, pesquisa, respostas por texto. Chamadas de voz são escolhidas à parte.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color(0xFFA0A8B8),
+            lineHeight = 20.sp
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ChaveProviderOptions.forEach { option ->
+                val isSelected = settings.activeProvider == option.type
+                Surface(
+                    onClick = { onSelectProvider(option.type) },
+                    shape = RoundedCornerShape(50),
+                    color = if (isSelected) KeyPillBlue else Color(0xFF171A21),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) KeyPillBlue else Color(0xFF282E3A)
+                    ),
+                    modifier = Modifier.testTag("chave_provider_${option.type.name.lowercase()}")
+                ) {
+                    Text(
+                        text = option.chipLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) Color.White else Color(0xFFD5DBE6),
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = selectedOption.description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color(0xFFA0A8B8),
+            lineHeight = 20.sp
+        )
+
+        if (selectedOption.type != AiProviderType.GEMINI_REST && selectedOption.type != AiProviderType.POLLINATIONS) {
+            Spacer(modifier = Modifier.height(12.dp))
+            val curKey = keyFor(selectedOption.type)
+            KeyPillRow(
+                label = selectedOption.chipLabel,
+                maskedValue = maskApiKey(curKey),
+                hasKey = curKey.isNotBlank(),
+                actionLabel = if (curKey.isNotBlank()) "Substituir" else "Adicionar",
+                testTag = "chave_selected_provider_pill",
+                onClick = { editingProvider = selectedOption.type }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onTestActiveProvider,
+                enabled = !isTesting,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.weight(1f).testTag("chave_test_connection_btn")
+            ) {
+                if (isTesting) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("A testar...")
+                } else {
+                    Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Testar ligação")
+                }
+            }
+            if (selectedOption.keyPageUrl != null) {
+                OutlinedButton(
+                    onClick = { openUrl(selectedOption.keyPageUrl) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Criar chave", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        if (testStatus != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = testStatus.second,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (testStatus.first) HoloEmerald else HoloCrimson
+            )
+        }
+
+        Spacer(modifier = Modifier.height(22.dp))
+        HorizontalDivider(color = Color(0xFF1F2430))
+        Spacer(modifier = Modifier.height(22.dp))
+
+        // Section 3: Busca na web (opcional)
+        Text(
+            text = "Busca na web (opcional)",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "O plano gratuito do Gemini não faz busca na web. Adicione uma chave gratuita (Tavily ou Brave Search) e o Raphael pode buscar na web inteira; sem ela, ainda usa notícias, Wikipédia e DuckDuckGo.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color(0xFFA0A8B8),
+            lineHeight = 20.sp
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        KeyPillRow(
+            label = "Busca Web",
+            maskedValue = maskApiKey(settings.webSearchApiKey),
+            hasKey = settings.webSearchApiKey.isNotBlank(),
+            actionLabel = if (settings.webSearchApiKey.isNotBlank()) "Substituir" else "Adicionar",
+            testTag = "chave_websearch_pill",
+            onClick = { editingWebSearch = true }
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { openUrl("https://app.tavily.com/home") }) {
+                Text("Chave Tavily grátis")
+            }
+            TextButton(onClick = { openUrl("https://api.search.brave.com/app/keys") }) {
+                Text("Chave Brave grátis")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        Button(
+            onClick = onOpenAiCatalog,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("chave_open_catalog_btn")
+        ) {
+            Icon(Icons.Default.Hub, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Ver dezenas de IAs com imagens")
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = DeepSpaceSurface,
+            border = BorderStroke(1.dp, HoloPanelBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Key, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "As chaves ficam guardadas localmente apenas no seu telemóvel. Se não colocar nenhuma, o Raphael usa automaticamente os motores gratuitos sem chave.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFA0A8B8)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(28.dp))
+    }
+
+    // Dialog: Edit provider API key
+    val targetProvider = editingProvider
+    if (targetProvider != null) {
+        val meta = ChaveProviderOptions.find { it.type == targetProvider }
+        var draft by remember(targetProvider) { mutableStateOf(keyFor(targetProvider)) }
+        AlertDialog(
+            onDismissRequest = { editingProvider = null },
+            containerColor = ElevatedHoloSurface,
+            title = {
+                Text(
+                    text = "Chave • ${meta?.chipLabel ?: targetProvider.displayName}",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = meta?.description ?: "Cole a chave de API do provedor selecionado.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFA0A8B8)
+                    )
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        label = { Text("API Key (${meta?.placeholderHint.orEmpty().ifBlank { "cole aqui" }})") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("chave_dialog_input")
+                    )
+                    if (meta?.keyPageUrl != null) {
+                        TextButton(onClick = { openUrl(meta.keyPageUrl) }) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Abrir site oficial para copiar chave")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveProviderKey(targetProvider, draft.trim())
+                        if (draft.isNotBlank()) {
+                            onSelectProvider(targetProvider)
+                        }
+                        editingProvider = null
+                    },
+                    modifier = Modifier.testTag("chave_dialog_save_btn")
+                ) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (keyFor(targetProvider).isNotBlank()) {
+                        TextButton(onClick = {
+                            onSaveProviderKey(targetProvider, "")
+                            editingProvider = null
+                        }) {
+                            Text("Limpar", color = HoloCrimson)
+                        }
+                    }
+                    TextButton(onClick = { editingProvider = null }) {
+                        Text("Cancelar")
+                    }
+                }
+            }
+        )
+    }
+
+    // Dialog: Edit Web Search API key
+    if (editingWebSearch) {
+        var draft by remember { mutableStateOf(settings.webSearchApiKey) }
+        AlertDialog(
+            onDismissRequest = { editingWebSearch = false },
+            containerColor = ElevatedHoloSurface,
+            title = { Text("Chave de Busca na Web", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Cole uma chave gratuita da Tavily (começa com tvly-) ou da Brave Search API para pesquisa em toda a web.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFA0A8B8)
+                    )
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        label = { Text("Chave Tavily ou Brave") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("chave_websearch_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onSaveWebSearchKey(draft.trim())
+                    editingWebSearch = false
+                }) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (settings.webSearchApiKey.isNotBlank()) {
+                        TextButton(onClick = {
+                            onSaveWebSearchKey("")
+                            editingWebSearch = false
+                        }) {
+                            Text("Limpar", color = HoloCrimson)
+                        }
+                    }
+                    TextButton(onClick = { editingWebSearch = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun KeyPillRow(
+    label: String,
+    maskedValue: String,
+    hasKey: Boolean,
+    actionLabel: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF14171D),
+        border = BorderStroke(1.dp, if (hasKey) Color(0xFF2E3545) else Color(0xFF242936)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "$label · $maskedValue",
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (hasKey) Color.White else Color(0xFF9AA3B2),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
+}

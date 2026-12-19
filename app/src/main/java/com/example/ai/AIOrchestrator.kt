@@ -105,6 +105,24 @@ class AIOrchestrator(
     private val appContext: Context = context.applicationContext
     private val geminiProvider = FirebaseGeminiProvider(context)
     private val geminiRestProvider = GeminiRestProvider(context, httpClient)
+    private val openAiProvider = OpenAiCompatibleProvider(
+        type = AiProviderType.OPENAI,
+        displayName = "OpenAI",
+        endpointUrl = "https://api.openai.com/v1/chat/completions",
+        keySelector = { it.openAiApiKey },
+        modelSelector = { it.openAiModel },
+        defaultModel = "gpt-4o-mini",
+        client = httpClient
+    )
+    private val xaiGrokProvider = OpenAiCompatibleProvider(
+        type = AiProviderType.XAI_GROK,
+        displayName = "xAI Grok",
+        endpointUrl = "https://api.x.ai/v1/chat/completions",
+        keySelector = { it.xaiApiKey },
+        modelSelector = { it.xaiModel },
+        defaultModel = "grok-2-latest",
+        client = httpClient
+    )
     private val groqProvider = OpenAiCompatibleProvider(
         type = AiProviderType.GROQ,
         displayName = "Groq",
@@ -175,6 +193,8 @@ class AIOrchestrator(
 
     private fun getProviderByType(type: AiProviderType): AiProvider = when (type) {
         AiProviderType.GEMINI_REST -> geminiRestProvider
+        AiProviderType.OPENAI -> openAiProvider
+        AiProviderType.XAI_GROK -> xaiGrokProvider
         AiProviderType.GROQ -> groqProvider
         AiProviderType.OPENROUTER -> openRouterProvider
         AiProviderType.MISTRAL -> mistralProvider
@@ -186,6 +206,8 @@ class AIOrchestrator(
 
     private fun isProviderUsable(type: AiProviderType, settings: RaphaelSettings): Boolean = when (type) {
         AiProviderType.GEMINI_REST -> geminiRestProvider.isConfigured(settings)
+        AiProviderType.OPENAI -> openAiProvider.isConfigured(settings)
+        AiProviderType.XAI_GROK -> xaiGrokProvider.isConfigured(settings)
         AiProviderType.GROQ -> groqProvider.isConfigured(settings)
         AiProviderType.OPENROUTER -> openRouterProvider.isConfigured(settings)
         AiProviderType.MISTRAL -> mistralProvider.isConfigured(settings)
@@ -201,8 +223,10 @@ class AIOrchestrator(
         }
         val order = listOf(
             AiProviderType.GEMINI_REST,
-            AiProviderType.GROQ,
+            AiProviderType.OPENAI,
+            AiProviderType.XAI_GROK,
             AiProviderType.OPENROUTER,
+            AiProviderType.GROQ,
             AiProviderType.MISTRAL,
             AiProviderType.HUGGINGFACE,
             AiProviderType.THIRD_PARTY,
@@ -345,7 +369,7 @@ class AIOrchestrator(
         var sources: List<ResearchSource> = emptyList()
         var researchImageUrl: String? = null
         if (primaryAgent == RaphaelAgent.PESQUISA) {
-            sources = performWebResearch(userInput)
+            sources = performWebResearch(userInput, settings.webSearchApiKey)
             researchImageUrl = resolveReferenceImageUrl(userInput, sources)
             if (sources.isNotEmpty()) {
                 val sourcesBlock = sources.joinToString("\n\n") {
@@ -581,7 +605,7 @@ class AIOrchestrator(
         }
         onStepProgress(steps.toList())
 
-        val sources = performWebResearch(userInput)
+        val sources = performWebResearch(userInput, settings.webSearchApiKey)
         steps[0] = steps[0].copy(completed = true)
         onStepProgress(steps.toList())
 
@@ -687,7 +711,7 @@ class AIOrchestrator(
         )
     }
 
-    suspend fun performWebResearch(query: String): List<ResearchSource> = withContext(Dispatchers.IO) {
+    suspend fun performWebResearch(query: String, webSearchApiKey: String = ""): List<ResearchSource> = withContext(Dispatchers.IO) {
         val cleanQuery = query
             .replace(Regex("(?i)\\b(fazer uma pesquisa|fazer pesquisa|pesquisar|pesquisa|investigar|investiga|procurar na internet|procurar|encontrar|encontra|sobre|compara|prepara um documento|e guarda)\\b"), " ")
             .replace(Regex("\\s+"), " ")
@@ -695,7 +719,12 @@ class AIOrchestrator(
             .ifBlank { query.trim() }
 
         val results = mutableListOf<ResearchSource>()
-        queryWikipedia("pt", cleanQuery, results)
+        if (webSearchApiKey.isNotBlank()) {
+            results.addAll(KeylessAiEngines.searchWebWithKey(httpClient, cleanQuery, webSearchApiKey))
+        }
+        if (results.isEmpty()) {
+            queryWikipedia("pt", cleanQuery, results)
+        }
         if (results.isEmpty()) {
             queryWikipedia("en", cleanQuery, results)
         }
@@ -813,25 +842,50 @@ class AIOrchestrator(
     ): AiTextResult {
         var lastError: AiTextResult? = null
 
-        // 0. If user optionally plugged in Ollama / Gemini / Groq / OpenRouter, prioritize them first!
-        if (settings.ollamaBaseUrl.isNotBlank()) {
-            val ollamaRes = KeylessAiEngines.generateOllamaText(
-                httpClient, settings.ollamaBaseUrl, settings.ollamaModel, systemPrompt, userPrompt, history
-            )
-            if (ollamaRes.success) return ollamaRes
-            lastError = ollamaRes
-        }
-        val optionalProviders = listOfNotNull(
-            if (geminiRestProvider.isConfigured(settings)) geminiRestProvider else null,
-            if (groqProvider.isConfigured(settings)) groqProvider else null,
-            if (openRouterProvider.isConfigured(settings)) openRouterProvider else null,
-            if (mistralProvider.isConfigured(settings)) mistralProvider else null,
-            if (huggingFaceProvider.isConfigured(settings)) huggingFaceProvider else null
-        )
-        for (opt in optionalProviders) {
-            val res = opt.generateText(systemPrompt, userPrompt, history, settings)
-            if (res.success) return res
-            lastError = res
+        // 0. Prioritize the user's selected provider first, then any configured keys!
+        if (settings.activeProvider == AiProviderType.POLLINATIONS) {
+            // Respect explicit Pollinations choice — skip paid/keyed providers first
+        } else {
+            if (settings.ollamaBaseUrl.isNotBlank() && settings.activeProvider == AiProviderType.THIRD_PARTY) {
+                val ollamaRes = KeylessAiEngines.generateOllamaText(
+                    httpClient, settings.ollamaBaseUrl, settings.ollamaModel, systemPrompt, userPrompt, history
+                )
+                if (ollamaRes.success) return ollamaRes
+                lastError = ollamaRes
+            }
+            val orderedOptional = buildList<AiProvider> {
+                val selected = getProviderByType(settings.activeProvider)
+                if (settings.activeProvider != AiProviderType.POLLINATIONS && isProviderUsable(settings.activeProvider, settings)) {
+                    add(selected)
+                }
+                listOf(
+                    geminiRestProvider to AiProviderType.GEMINI_REST,
+                    openAiProvider to AiProviderType.OPENAI,
+                    xaiGrokProvider to AiProviderType.XAI_GROK,
+                    openRouterProvider to AiProviderType.OPENROUTER,
+                    groqProvider to AiProviderType.GROQ,
+                    mistralProvider to AiProviderType.MISTRAL,
+                    huggingFaceProvider to AiProviderType.HUGGINGFACE
+                ).forEach { (prov, type) ->
+                    if (isProviderUsable(type, settings) && none { it.type == type }) add(prov)
+                }
+            }
+            for (opt in orderedOptional) {
+                val res = if (opt.type == AiProviderType.GEMINI_REST && agent == RaphaelAgent.PESQUISA) {
+                    geminiRestProvider.generateTextWithGrounding(systemPrompt, userPrompt, history, settings)
+                } else {
+                    opt.generateText(systemPrompt, userPrompt, history, settings)
+                }
+                if (res.success) return res
+                lastError = res
+            }
+            if (settings.ollamaBaseUrl.isNotBlank()) {
+                val ollamaRes = KeylessAiEngines.generateOllamaText(
+                    httpClient, settings.ollamaBaseUrl, settings.ollamaModel, systemPrompt, userPrompt, history
+                )
+                if (ollamaRes.success) return ollamaRes
+                lastError = ollamaRes
+            }
         }
 
         // 1. Keyless Pollinations multi-model failover chain (works with ZERO keys!)

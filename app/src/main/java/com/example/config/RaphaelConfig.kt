@@ -15,12 +15,14 @@ import kotlinx.coroutines.flow.map
 private val Context.raphaelDataStore: DataStore<Preferences> by preferencesDataStore(name = "raphael_config")
 
 enum class AiProviderType(val displayName: String) {
+    GEMINI_REST("Gemini"),
+    OPENAI("OpenAI"),
+    XAI_GROK("xAI Grok"),
+    OPENROUTER("OpenRouter"),
+    GROQ("Groq"),
+    MISTRAL("Mistral AI"),
+    HUGGINGFACE("Hugging Face"),
     POLLINATIONS("Pollinations AI (Sem chave)"),
-    GEMINI_REST("Google Gemini (Opcional)"),
-    GROQ("Groq (Opcional)"),
-    OPENROUTER("OpenRouter (Opcional)"),
-    MISTRAL("Mistral AI (Opcional)"),
-    HUGGINGFACE("Hugging Face (Opcional)"),
     GEMINI("Google Gemini (Firebase App)"),
     THIRD_PARTY("Terceiro Provedor (Opcional)")
 }
@@ -58,6 +60,10 @@ data class RaphaelSettings(
     val keylessVoiceEngine: KeylessVoiceEngine = KeylessVoiceEngine.STREAMELEMENTS_PT_BR,
     val geminiApiKey: String = "",
     val geminiModel: String = "gemini-2.5-flash",
+    val openAiApiKey: String = "",
+    val openAiModel: String = "gpt-4o-mini",
+    val xaiApiKey: String = "",
+    val xaiModel: String = "grok-2-latest",
     val groqApiKey: String = "",
     val groqModel: String = "llama-3.3-70b-versatile",
     val openRouterApiKey: String = "",
@@ -66,6 +72,7 @@ data class RaphaelSettings(
     val mistralModel: String = "mistral-small-latest",
     val huggingFaceApiKey: String = "",
     val huggingFaceModel: String = "Qwen/Qwen2.5-72B-Instruct",
+    val webSearchApiKey: String = "",
     val pollinationsApiKey: String = "",
     val pollinationsTextModel: String = "openai",
     val pollinationsImageModel: String = "flux",
@@ -109,6 +116,10 @@ class RaphaelConfig(private val context: Context) {
         val KEYLESS_VOICE_ENGINE = stringPreferencesKey("keyless_voice_engine")
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
+        val OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
+        val OPENAI_MODEL = stringPreferencesKey("openai_model")
+        val XAI_API_KEY = stringPreferencesKey("xai_api_key")
+        val XAI_MODEL = stringPreferencesKey("xai_model")
         val GROQ_API_KEY = stringPreferencesKey("groq_api_key")
         val GROQ_MODEL = stringPreferencesKey("groq_model")
         val OPENROUTER_API_KEY = stringPreferencesKey("openrouter_api_key")
@@ -117,6 +128,7 @@ class RaphaelConfig(private val context: Context) {
         val MISTRAL_MODEL = stringPreferencesKey("mistral_model")
         val HUGGINGFACE_API_KEY = stringPreferencesKey("huggingface_api_key")
         val HUGGINGFACE_MODEL = stringPreferencesKey("huggingface_model")
+        val WEB_SEARCH_API_KEY = stringPreferencesKey("web_search_api_key")
         val POLLINATIONS_KEY = stringPreferencesKey("pollinations_api_key")
         val POLLINATIONS_TEXT_MODEL = stringPreferencesKey("pollinations_text_model")
         val POLLINATIONS_IMAGE_MODEL = stringPreferencesKey("pollinations_image_model")
@@ -165,6 +177,10 @@ class RaphaelConfig(private val context: Context) {
                 .getOrDefault(KeylessVoiceEngine.STREAMELEMENTS_PT_BR),
             geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: "",
             geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-2.5-flash",
+            openAiApiKey = prefs[Keys.OPENAI_API_KEY] ?: "",
+            openAiModel = prefs[Keys.OPENAI_MODEL] ?: "gpt-4o-mini",
+            xaiApiKey = prefs[Keys.XAI_API_KEY] ?: "",
+            xaiModel = prefs[Keys.XAI_MODEL] ?: "grok-2-latest",
             groqApiKey = prefs[Keys.GROQ_API_KEY] ?: "",
             groqModel = prefs[Keys.GROQ_MODEL] ?: "llama-3.3-70b-versatile",
             openRouterApiKey = prefs[Keys.OPENROUTER_API_KEY] ?: "",
@@ -173,6 +189,7 @@ class RaphaelConfig(private val context: Context) {
             mistralModel = prefs[Keys.MISTRAL_MODEL] ?: "mistral-small-latest",
             huggingFaceApiKey = prefs[Keys.HUGGINGFACE_API_KEY] ?: "",
             huggingFaceModel = prefs[Keys.HUGGINGFACE_MODEL] ?: "Qwen/Qwen2.5-72B-Instruct",
+            webSearchApiKey = prefs[Keys.WEB_SEARCH_API_KEY] ?: "",
             pollinationsApiKey = prefs[Keys.POLLINATIONS_KEY] ?: "",
             pollinationsTextModel = prefs[Keys.POLLINATIONS_TEXT_MODEL] ?: "openai",
             pollinationsImageModel = prefs[Keys.POLLINATIONS_IMAGE_MODEL] ?: "flux",
@@ -223,6 +240,10 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.KEYLESS_VOICE_ENGINE] = updated.keylessVoiceEngine.name
             prefs[Keys.GEMINI_API_KEY] = updated.geminiApiKey.trim()
             prefs[Keys.GEMINI_MODEL] = updated.geminiModel.trim().ifBlank { "gemini-2.5-flash" }
+            prefs[Keys.OPENAI_API_KEY] = updated.openAiApiKey.trim()
+            prefs[Keys.OPENAI_MODEL] = updated.openAiModel.trim().ifBlank { "gpt-4o-mini" }
+            prefs[Keys.XAI_API_KEY] = updated.xaiApiKey.trim()
+            prefs[Keys.XAI_MODEL] = updated.xaiModel.trim().ifBlank { "grok-2-latest" }
             prefs[Keys.GROQ_API_KEY] = updated.groqApiKey.trim()
             prefs[Keys.GROQ_MODEL] = updated.groqModel.trim().ifBlank { "llama-3.3-70b-versatile" }
             prefs[Keys.OPENROUTER_API_KEY] = updated.openRouterApiKey.trim()
@@ -231,6 +252,7 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.MISTRAL_MODEL] = updated.mistralModel.trim().ifBlank { "mistral-small-latest" }
             prefs[Keys.HUGGINGFACE_API_KEY] = updated.huggingFaceApiKey.trim()
             prefs[Keys.HUGGINGFACE_MODEL] = updated.huggingFaceModel.trim().ifBlank { "Qwen/Qwen2.5-72B-Instruct" }
+            prefs[Keys.WEB_SEARCH_API_KEY] = updated.webSearchApiKey.trim()
             prefs[Keys.POLLINATIONS_KEY] = updated.pollinationsApiKey.trim()
             prefs[Keys.POLLINATIONS_TEXT_MODEL] = updated.pollinationsTextModel.trim().ifBlank { "openai" }
             prefs[Keys.POLLINATIONS_IMAGE_MODEL] = updated.pollinationsImageModel.trim().ifBlank { "flux" }
