@@ -136,7 +136,9 @@ fun RaphaelHubScreen(
     onRequestCreatorUnlock: () -> Unit = {},
     onAnalyzeDocument: (Uri) -> Unit = {},
     onDownloadImage: (String, String) -> Unit = { _, _ -> },
-    onOpenInAppImage: (String, String) -> Unit = { _, _ -> }
+    onOpenInAppImage: (String, String) -> Unit = { _, _ -> },
+    onPauseMicForDialog: () -> Unit = {},
+    onResumeMicAfterDialog: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -171,6 +173,7 @@ fun RaphaelHubScreen(
                 onVoiceIntentResult(spoken)
             }
         }
+        onResumeMicAfterDialog()
     }
 
     LaunchedEffect(messages.size) {
@@ -206,7 +209,7 @@ fun RaphaelHubScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "1988004 • v2.0 • ${settings.userTitle}",
+                        text = "1988004 • v3.2 • ${settings.userTitle}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -686,13 +689,17 @@ fun RaphaelHubScreen(
                             if (settings.offlineAiMode || voskState.installedModelIds.isNotEmpty()) {
                                 onTapHologram()
                             } else {
+                                onPauseMicForDialog()
                                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, settings.languageTag)
                                     putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Raphael (ex.: abrir WhatsApp, conta uma piada)...")
                                 }
                                 runCatching { voiceIntentLauncher.launch(intent) }
-                                    .onFailure { onOpenOfflineScreen() }
+                                    .onFailure {
+                                        onResumeMicAfterDialog()
+                                        onOpenOfflineScreen()
+                                    }
                             }
                         },
                         modifier = Modifier.testTag("voice_intent_backup_button")

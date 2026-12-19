@@ -60,7 +60,7 @@ data class RaphaelSettings(
     val codeModelPrimary: String = "qwen-coder",
     val researchModelPrimary: String = "openai",
     val imageModelPrimary: String = "flux",
-    val keylessVoiceEngine: KeylessVoiceEngine = KeylessVoiceEngine.STREAMELEMENTS_PT_BR,
+    val keylessVoiceEngine: KeylessVoiceEngine = KeylessVoiceEngine.ANDROID_LOCAL,
     val geminiApiKey: String = "",
     val geminiModel: String = CurrentModelDefaults.GEMINI,
     val openAiApiKey: String = "",
@@ -103,7 +103,7 @@ data class RaphaelSettings(
     val voiceOutputEnabled: Boolean = true,
     // Natural crisp Portuguese tone (0.72 distorted voices; 0.94 sounds clean and slightly deep!)
     val voicePitch: Float = 0.94f,
-    val voiceRate: Float = 1.10f,
+    val voiceRate: Float = 1.18f,
     val hologramPalette: HologramThemePalette = HologramThemePalette.CYAN_CORE,
     val confirmSensitiveActions: Boolean = true,
     val autoSpeakResponses: Boolean = true,
@@ -130,7 +130,7 @@ class RaphaelConfig(private val context: Context) {
         val CODE_MODEL_PRIMARY = stringPreferencesKey("code_model_primary")
         val RESEARCH_MODEL_PRIMARY = stringPreferencesKey("research_model_primary")
         val IMAGE_MODEL_PRIMARY = stringPreferencesKey("image_model_primary")
-        val KEYLESS_VOICE_ENGINE = stringPreferencesKey("keyless_voice_engine")
+        val KEYLESS_VOICE_ENGINE = stringPreferencesKey("keyless_voice_engine_v2")
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
         val OPENAI_API_KEY = stringPreferencesKey("openai_api_key")
@@ -172,7 +172,7 @@ class RaphaelConfig(private val context: Context) {
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
         val VOICE_OUTPUT_ENABLED = booleanPreferencesKey("voice_output_enabled")
         val VOICE_PITCH = floatPreferencesKey("voice_pitch_v2")
-        val VOICE_RATE = floatPreferencesKey("voice_rate_v3")
+        val VOICE_RATE = floatPreferencesKey("voice_rate_v4")
         val HOLOGRAM_PALETTE = stringPreferencesKey("hologram_palette")
         val CONFIRM_SENSITIVE = booleanPreferencesKey("confirm_sensitive_actions")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_responses")
@@ -192,7 +192,7 @@ class RaphaelConfig(private val context: Context) {
         val rawProvider = prefs[Keys.ACTIVE_PROVIDER] ?: AiProviderType.POLLINATIONS.name
         val resolvedProvider = runCatching { AiProviderType.valueOf(rawProvider) }
             .getOrDefault(AiProviderType.POLLINATIONS)
-        val voiceEngineName = prefs[Keys.KEYLESS_VOICE_ENGINE] ?: KeylessVoiceEngine.STREAMELEMENTS_PT_BR.name
+        val voiceEngineName = prefs[Keys.KEYLESS_VOICE_ENGINE] ?: KeylessVoiceEngine.ANDROID_LOCAL.name
         val paletteName = prefs[Keys.HOLOGRAM_PALETTE] ?: HologramThemePalette.CYAN_CORE.name
         val captureModeName = prefs[Keys.VOICE_CAPTURE_MODE] ?: VoiceCaptureMode.VOSK_OFFLINE.name
         return RaphaelSettings(
@@ -204,7 +204,7 @@ class RaphaelConfig(private val context: Context) {
             researchModelPrimary = prefs[Keys.RESEARCH_MODEL_PRIMARY] ?: "openai",
             imageModelPrimary = prefs[Keys.IMAGE_MODEL_PRIMARY] ?: "flux",
             keylessVoiceEngine = runCatching { KeylessVoiceEngine.valueOf(voiceEngineName) }
-                .getOrDefault(KeylessVoiceEngine.STREAMELEMENTS_PT_BR),
+                .getOrDefault(KeylessVoiceEngine.ANDROID_LOCAL),
             geminiApiKey = sanitizeApiKey(prefs[Keys.GEMINI_API_KEY] ?: ""),
             geminiModel = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.GEMINI_REST, prefs[Keys.GEMINI_MODEL] ?: ""),
             openAiApiKey = sanitizeApiKey(prefs[Keys.OPENAI_API_KEY] ?: ""),
@@ -246,7 +246,7 @@ class RaphaelConfig(private val context: Context) {
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
             voiceOutputEnabled = prefs[Keys.VOICE_OUTPUT_ENABLED] ?: true,
             voicePitch = prefs[Keys.VOICE_PITCH] ?: 0.94f,
-            voiceRate = prefs[Keys.VOICE_RATE] ?: 1.10f,
+            voiceRate = prefs[Keys.VOICE_RATE] ?: 1.18f,
             hologramPalette = runCatching { HologramThemePalette.valueOf(paletteName) }
                 .getOrDefault(HologramThemePalette.CYAN_CORE),
             confirmSensitiveActions = prefs[Keys.CONFIRM_SENSITIVE] ?: true,
@@ -323,7 +323,7 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.WAKE_WORD_ENABLED] = updated.wakeWordEnabled
             prefs[Keys.VOICE_OUTPUT_ENABLED] = updated.voiceOutputEnabled
             prefs[Keys.VOICE_PITCH] = updated.voicePitch.coerceIn(0.6f, 1.3f)
-            prefs[Keys.VOICE_RATE] = updated.voiceRate.coerceIn(0.7f, 1.6f)
+            prefs[Keys.VOICE_RATE] = updated.voiceRate.coerceIn(0.7f, 1.8f)
             prefs[Keys.HOLOGRAM_PALETTE] = updated.hologramPalette.name
             prefs[Keys.CONFIRM_SENSITIVE] = updated.confirmSensitiveActions
             prefs[Keys.AUTO_SPEAK] = updated.autoSpeakResponses

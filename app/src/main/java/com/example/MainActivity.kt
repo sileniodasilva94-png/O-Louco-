@@ -340,7 +340,9 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onDownloadImage = viewModel::downloadImageToGallery,
                                 onOpenInAppImage = { url, title ->
                                     activeViewer = com.example.ui.components.InAppViewerPayload.Image(url, title)
-                                }
+                                },
+                                onPauseMicForDialog = { viewModel.pauseMicForSystemDialog() },
+                                onResumeMicAfterDialog = { viewModel.resumeMicAfterSystemDialog(hasMicPermission) }
                             )
                         }
 

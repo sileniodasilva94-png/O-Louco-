@@ -425,14 +425,14 @@ object KeylessAiEngines {
  * Old model slugs persisted in DataStore are automatically replaced by live discovery.
  */
 object CurrentModelDefaults {
-    const val GEMINI = "gemini-flash-latest"
-    val GEMINI_FALLBACKS = listOf("gemini-3.8-flash", "gemini-pro-latest", "gemini-3.1-pro-preview")
+    const val GEMINI = "gemini-3.8-flash"
+    val GEMINI_FALLBACKS = listOf("gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.6-flash", "gemini-3.1-flash-lite")
 
     const val OPENAI = "gpt-6-luna"
-    val OPENAI_FALLBACKS = listOf("gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra")
+    val OPENAI_FALLBACKS = listOf("gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-5.6-luna", "gpt-4.1", "gpt-4o-mini")
 
-    const val XAI_GROK = "grok-4.3"
-    val XAI_GROK_FALLBACKS = listOf("grok-4.5", "grok-4.6", "grok-4.7")
+    const val XAI_GROK = "grok-4.7"
+    val XAI_GROK_FALLBACKS = listOf("grok-4.6", "grok-4.5", "grok-4.3", "grok-3")
 
     const val GROQ = "openai/gpt-oss-120b"
     val GROQ_FALLBACKS = listOf("openai/gpt-oss-20b", "llama-3.3-70b-versatile")
@@ -686,6 +686,11 @@ private fun isModelUnavailableError(code: Int, message: String): Boolean {
     val l = message.lowercase()
     return l.contains("not found") ||
         l.contains("does not exist") ||
+        l.contains("does not have access") ||
+        l.contains("access to model") ||
+        l.contains("only supported in") ||
+        l.contains("v1/responses") ||
+        l.contains("not supported") ||
         l.contains("deprecated") ||
         l.contains("decommissioned") ||
         l.contains("retired") ||
@@ -694,6 +699,13 @@ private fun isModelUnavailableError(code: Int, message: String): Boolean {
         l.contains("invalid model") ||
         l.contains("model_not_found") ||
         l.contains("unsupported model")
+}
+
+private fun requiresResponsesApiError(message: String): Boolean {
+    val l = message.lowercase()
+    return l.contains("v1/responses") ||
+        l.contains("responses api") ||
+        l.contains("not a chat model")
 }
 
 private fun isInvalidAuthError(code: Int, message: String): Boolean {
@@ -999,6 +1011,51 @@ class OpenAiCompatibleProvider(
         fallbackModels.filterNot { CurrentModelDefaults.isDeprecatedModel(it) }.forEach { add(it) }
     }.distinct()
 
+    private suspend fun executeOpenAiResponsesCall(
+        apiKey: String,
+        model: String,
+        messages: JSONArray
+    ): Triple<Boolean, String, Pair<Int, String>> = withContext(Dispatchers.IO) {
+        val responsesUrl = endpointUrl.replace("/v1/chat/completions", "/v1/responses")
+        if (responsesUrl == endpointUrl) {
+            return@withContext Triple(false, "", 0 to "Endpoint não suporta Responses API.")
+        }
+        val inputItems = JSONArray()
+        for (i in 0 until messages.length()) {
+            val m = messages.optJSONObject(i) ?: continue
+            val role = m.optString("role", "user")
+            val content = m.optString("content", "")
+            if (content.isNotBlank()) {
+                inputItems.put(JSONObject().put("role", role).put("content", content))
+            }
+        }
+        val body = JSONObject().put("model", model).put("input", inputItems).toString()
+        val reqBuilder = Request.Builder()
+            .url(responsesUrl)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("Accept", "application/json")
+            .addHeader("User-Agent", "RaphaelAI/3.2")
+            .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        extraHeaders.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
+        try {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    val text = parseOpenAiResponsesText(raw)
+                    if (text.isNotBlank()) {
+                        Triple(true, text, resp.code to "")
+                    } else {
+                        Triple(false, "", resp.code to "Resposta vazia de $displayName/$model (Responses).")
+                    }
+                } else {
+                    Triple(false, "", resp.code to formatHttpApiError(resp.code, raw, "$displayName/$model"))
+                }
+            }
+        } catch (e: Exception) {
+            Triple(false, "", 0 to "Erro de rede ($displayName): ${e.localizedMessage ?: "verifique internet"}")
+        }
+    }
+
     private suspend fun executeChatCall(
         apiKey: String,
         model: String,
@@ -1009,7 +1066,7 @@ class OpenAiCompatibleProvider(
             .url(endpointUrl)
             .addHeader("Authorization", "Bearer $apiKey")
             .addHeader("Accept", "application/json")
-            .addHeader("User-Agent", "RaphaelAI/2.0")
+            .addHeader("User-Agent", "RaphaelAI/3.2")
             .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
         extraHeaders.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
         try {
@@ -1023,7 +1080,11 @@ class OpenAiCompatibleProvider(
                         Triple(false, "", resp.code to "Resposta vazia de $displayName/$model.")
                     }
                 } else {
-                    Triple(false, "", resp.code to formatHttpApiError(resp.code, raw, "$displayName/$model"))
+                    val formatted = formatHttpApiError(resp.code, raw, "$displayName/$model")
+                    if (type == AiProviderType.OPENAI && requiresResponsesApiError(formatted)) {
+                        return@withContext executeOpenAiResponsesCall(apiKey, model, messages)
+                    }
+                    Triple(false, "", resp.code to formatted)
                 }
             }
         } catch (e: Exception) {
@@ -1109,10 +1170,42 @@ private fun parseGeminiRestText(raw: String): String = try {
     }.trim()
 } catch (_: Exception) { "" }
 
+private fun parseOpenAiResponsesText(raw: String): String = try {
+    val json = JSONObject(raw)
+    val direct = json.optString("output_text").trim()
+    if (direct.isNotBlank()) return direct
+    val outputArr = json.optJSONArray("output") ?: return ""
+    buildString {
+        for (i in 0 until outputArr.length()) {
+            val item = outputArr.optJSONObject(i) ?: continue
+            val contentArr = item.optJSONArray("content") ?: continue
+            for (j in 0 until contentArr.length()) {
+                val c = contentArr.optJSONObject(j) ?: continue
+                val t = c.optString("text")
+                if (t.isNotBlank()) append(t)
+            }
+        }
+    }.trim()
+} catch (_: Exception) { "" }
+
 private fun parseOpenAiMessage(raw: String): String = try {
     val json = JSONObject(raw)
     val choices = json.optJSONArray("choices")
-    choices?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim().orEmpty()
+    val msg = choices?.optJSONObject(0)?.optJSONObject("message") ?: return ""
+    val contentObj = msg.opt("content")
+    when (contentObj) {
+        is String -> contentObj.trim()
+        is JSONArray -> buildString {
+            for (i in 0 until contentObj.length()) {
+                val part = contentObj.opt(i)
+                when (part) {
+                    is String -> append(part)
+                    is JSONObject -> append(part.optString("text"))
+                }
+            }
+        }.trim()
+        else -> ""
+    }.ifBlank { msg.optString("reasoning_content").trim() }
 } catch (_: Exception) { "" }
 
 private fun formatHttpApiError(code: Int, rawBody: String, label: String): String {

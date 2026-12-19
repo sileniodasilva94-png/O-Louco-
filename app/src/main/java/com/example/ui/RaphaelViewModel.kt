@@ -223,13 +223,23 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
     private var lastVoiceCommandAtMs: Long = 0L
     private val voiceDedupLock = Any()
 
-    private fun shouldDropDuplicateVoiceCommand(rawText: String): Boolean {
-        val norm = rawText.trim().lowercase().replace(Regex("\\s+"), " ")
+    private fun shouldDropDuplicateVoiceCommand(rawText: String, ignoreBusyGuard: Boolean = false): Boolean {
+        val norm = RaphaelVoiceBus.normalizeCommandText(rawText)
         if (norm.isBlank()) return true
+        if (!ignoreBusyGuard && _isBusy.value) return true
+        if (RaphaelVoiceBus.isInEchoCooldown()) return true
+        if (RaphaelVoiceBus.isEchoOfLastSpeech(rawText)) return true
         val now = System.currentTimeMillis()
         synchronized(voiceDedupLock) {
-            if (norm == lastVoiceCommandNorm && (now - lastVoiceCommandAtMs) < 3000L) {
-                return true
+            val prev = lastVoiceCommandNorm
+            val withinWindow = prev.isNotBlank() && (now - lastVoiceCommandAtMs) < 6000L
+            if (withinWindow) {
+                if (norm == prev) return true
+                val shorter = if (norm.length <= prev.length) norm else prev
+                val longer = if (norm.length <= prev.length) prev else norm
+                if (shorter.length >= 6 && longer.contains(shorter) && shorter.length * 100 / longer.length >= 75) {
+                    return true
+                }
             }
             lastVoiceCommandNorm = norm
             lastVoiceCommandAtMs = now
@@ -269,7 +279,7 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                         spoken
                     }
                     dispatchedCommand = true
-                    sendCommand(cleaned, speakResult = true, isFromVoice = true)
+                    sendCommand(cleaned, speakResult = true, isFromVoice = true, ignoreBusyGuard = true)
                 } else {
                     RaphaelVoiceBus.update {
                         it.copy(statusExplanation = "Ouvi \"$spoken\" (diga \"Rapha\" ou \"Raphael\" ou desative palavra-chave).")
@@ -299,11 +309,12 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         text: String,
         forcedAgent: RaphaelAgent? = null,
         speakResult: Boolean? = null,
-        isFromVoice: Boolean = false
+        isFromVoice: Boolean = false,
+        ignoreBusyGuard: Boolean = false
     ) {
         val clean = text.trim()
         if (clean.isBlank()) return
-        if (isFromVoice && shouldDropDuplicateVoiceCommand(clean)) return
+        if (isFromVoice && shouldDropDuplicateVoiceCommand(clean, ignoreBusyGuard = ignoreBusyGuard)) return
         viewModelScope.launch {
             _isBusy.value = true
             RaphaelVoiceBus.setProcessing(true)
@@ -354,13 +365,17 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         when (voiceState.value.phase) {
-            HologramPhase.SPEAKING -> RaphaelVoiceService.interruptSpeech(context)
-            HologramPhase.LISTENING -> RaphaelVoiceService.stopListening(context)
-            HologramPhase.IDLE, HologramPhase.SUSPENDED -> {
+            HologramPhase.SPEAKING -> {
+                RaphaelVoiceService.interruptSpeech(context)
                 if (settings.value.continuousListening) {
                     RaphaelVoiceService.startContinuous(context)
-                } else {
-                    RaphaelVoiceService.listenOnceDirect(context)
+                }
+            }
+            HologramPhase.LISTENING -> RaphaelVoiceService.stopListening(context)
+            HologramPhase.IDLE, HologramPhase.SUSPENDED -> {
+                viewModelScope.launch {
+                    config.updateSettings { it.copy(continuousListening = true) }
+                    RaphaelVoiceService.startContinuous(context)
                 }
             }
             HologramPhase.PROCESSING -> RaphaelVoiceService.interruptSpeech(context)
@@ -371,10 +386,26 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         if (!hasMicPermission) return
         viewModelScope.launch {
             val s = config.currentSettings()
-            if (s.continuousListening &&
-                voiceState.value.phase != HologramPhase.SPEAKING &&
-                !voiceState.value.isMicrophoneActive
-            ) {
+            val v = voiceState.value
+            val needsStart = s.continuousListening &&
+                v.phase != HologramPhase.SPEAKING &&
+                v.phase != HologramPhase.PROCESSING &&
+                (!v.isServiceRunning || !v.isMicrophoneActive || v.phase == HologramPhase.IDLE || v.phase == HologramPhase.SUSPENDED)
+            if (needsStart) {
+                RaphaelVoiceService.startContinuous(context)
+            }
+        }
+    }
+
+    fun pauseMicForSystemDialog() {
+        RaphaelVoiceService.pauseTemporarilyForDialog(context)
+    }
+
+    fun resumeMicAfterSystemDialog(hasMicPermission: Boolean) {
+        if (!hasMicPermission) return
+        viewModelScope.launch {
+            val s = config.currentSettings()
+            if (s.continuousListening) {
                 RaphaelVoiceService.startContinuous(context)
             }
         }
@@ -668,7 +699,7 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             .replace(Regex("(?i)^\\s*(ei|oi|ola|olá)?\\s*(raphael|rafael|rapha|rafa)[,:\\s]*"), "")
             .trim()
             .ifBlank { spokenText.trim() }
-        sendCommand(cleaned, speakResult = true, isFromVoice = true)
+        sendCommand(cleaned, speakResult = true, isFromVoice = true, ignoreBusyGuard = false)
     }
 
     fun sendDirectNotificationReply(key: String, replyText: String) {

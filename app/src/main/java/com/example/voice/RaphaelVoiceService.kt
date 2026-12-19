@@ -67,6 +67,7 @@ import java.util.ArrayDeque
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -116,7 +117,58 @@ object RaphaelVoiceBus {
         _state.value = transform(_state.value)
     }
 
+    @Volatile
+    private var isProcessingCommand: Boolean = false
+    @Volatile
+    private var lastSpeechFinishedAtMs: Long = 0L
+    @Volatile
+    private var lastSpokenTextNormalized: String = ""
+    @Volatile
+    private var lastEmittedNormalized: String = ""
+    @Volatile
+    private var lastEmittedAtMs: Long = 0L
+
+    private const val COMMAND_DEDUP_WINDOW_MS = 6000L
+    private const val POST_SPEECH_ECHO_COOLDOWN_MS = 1100L
+
+    fun normalizeCommandText(raw: String): String =
+        raw.trim()
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[.,!?;:\"'()\\[\\]{}]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    fun recordSpokenText(rawText: String) {
+        lastSpokenTextNormalized = normalizeCommandText(rawText).take(400)
+    }
+
+    fun markSpeechFinished() {
+        lastSpeechFinishedAtMs = System.currentTimeMillis()
+    }
+
+    fun isInEchoCooldown(): Boolean =
+        (System.currentTimeMillis() - lastSpeechFinishedAtMs) < POST_SPEECH_ECHO_COOLDOWN_MS
+
+    fun isEchoOfLastSpeech(raw: String): Boolean {
+        val norm = normalizeCommandText(raw)
+        if (norm.length < 4) return false
+        val sinceSpeechMs = System.currentTimeMillis() - lastSpeechFinishedAtMs
+        if (sinceSpeechMs > 5500L) return false
+        val spoken = lastSpokenTextNormalized
+        if (spoken.isBlank()) return false
+        if (spoken.contains(norm)) return true
+        val words = norm.split(' ').filter { it.length >= 3 }
+        if (words.size >= 3) {
+            val hits = words.count { spoken.contains(it) }
+            if (hits * 100 / words.size >= 75) return true
+        }
+        return false
+    }
+
+    fun isProcessing(): Boolean = isProcessingCommand
+
     fun setProcessing(active: Boolean) {
+        isProcessingCommand = active
         _state.value = if (active) {
             _state.value.copy(
                 phase = HologramPhase.PROCESSING,
@@ -140,21 +192,28 @@ object RaphaelVoiceBus {
         }
     }
 
-    @Volatile
-    private var lastEmittedNormalized: String = ""
-    @Volatile
-    private var lastEmittedAtMs: Long = 0L
-    private const val COMMAND_DEDUP_WINDOW_MS = 2800L
+    private fun isNearDuplicateLocked(norm: String, now: Long): Boolean {
+        val prev = lastEmittedNormalized
+        if (prev.isBlank() || (now - lastEmittedAtMs) >= COMMAND_DEDUP_WINDOW_MS) return false
+        if (norm == prev) return true
+        val shorter = if (norm.length <= prev.length) norm else prev
+        val longer = if (norm.length <= prev.length) prev else norm
+        if (shorter.length >= 6 && longer.contains(shorter)) {
+            if (shorter.length * 100 / longer.length >= 75) return true
+        }
+        return false
+    }
 
     fun emitCommand(event: RecognizedCommandEvent) {
-        val norm = event.text.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+        val norm = normalizeCommandText(event.text)
         if (norm.isBlank()) return
         val now = System.currentTimeMillis()
         synchronized(this) {
-            if (_state.value.phase == HologramPhase.SPEAKING) return
-            if (norm == lastEmittedNormalized && (now - lastEmittedAtMs) < COMMAND_DEDUP_WINDOW_MS) {
-                return
-            }
+            val phase = _state.value.phase
+            if (phase == HologramPhase.SPEAKING || isProcessingCommand || phase == HologramPhase.PROCESSING) return
+            if ((now - lastSpeechFinishedAtMs) < POST_SPEECH_ECHO_COOLDOWN_MS) return
+            if (isEchoOfLastSpeech(norm)) return
+            if (isNearDuplicateLocked(norm, now)) return
             lastEmittedNormalized = norm
             lastEmittedAtMs = now
         }
@@ -162,7 +221,9 @@ object RaphaelVoiceBus {
     }
 
     fun emitAudio(event: RecognizedAudioEvent) {
-        if (_state.value.phase == HologramPhase.SPEAKING) return
+        val phase = _state.value.phase
+        if (phase == HologramPhase.SPEAKING || isProcessingCommand || phase == HologramPhase.PROCESSING) return
+        if (isInEchoCooldown()) return
         _recognizedAudio.tryEmit(event)
     }
 }
@@ -175,6 +236,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         const val ACTION_START_CONTINUOUS = "com.example.voice.START_CONTINUOUS"
         const val ACTION_LISTEN_ONCE = "com.example.voice.LISTEN_ONCE"
         const val ACTION_STOP_LISTENING = "com.example.voice.STOP_LISTENING"
+        const val ACTION_PAUSE_FOR_DIALOG = "com.example.voice.PAUSE_FOR_DIALOG"
         const val ACTION_SPEAK = "com.example.voice.SPEAK"
         const val ACTION_STOP_SPEAKING = "com.example.voice.STOP_SPEAKING"
         const val EXTRA_SPEAK_TEXT = "extra_speak_text"
@@ -196,6 +258,13 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         fun stopListening(context: Context) {
             val intent = Intent(context, RaphaelVoiceService::class.java).apply {
                 action = ACTION_STOP_LISTENING
+            }
+            runCatching { context.startService(intent) }
+        }
+
+        fun pauseTemporarilyForDialog(context: Context) {
+            val intent = Intent(context, RaphaelVoiceService::class.java).apply {
+                action = ACTION_PAUSE_FOR_DIALOG
             }
             runCatching { context.startService(intent) }
         }
@@ -251,12 +320,20 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     private var robotPlayer: MediaPlayer? = null
     private var dspWatchdogJob: Job? = null
     private var speechWatchdogJob: Job? = null
+    private var micKeepAliveJob: Job? = null
     private var startEnginesJob: Job? = null
+    private val engineGeneration = AtomicLong(0L)
+    @Volatile
+    private var lastMicActivityAtMs: Long = 0L
+    @Volatile
+    private var cachedVoiceLangTag: String = ""
+    @Volatile
+    private var pausedForDialog: Boolean = false
     private val pendingRobotFiles = ConcurrentHashMap<String, Pair<File, String>>()
     private val ttsHttpClient = OkHttpClient.Builder()
-        .connectTimeout(2200, TimeUnit.MILLISECONDS)
-        .readTimeout(3000, TimeUnit.MILLISECONDS)
-        .writeTimeout(2500, TimeUnit.MILLISECONDS)
+        .connectTimeout(2000, TimeUnit.MILLISECONDS)
+        .readTimeout(2500, TimeUnit.MILLISECONDS)
+        .writeTimeout(2000, TimeUnit.MILLISECONDS)
         .build()
     @Volatile
     private var cloudTtsBackoffUntilMs: Long = 0L
@@ -280,6 +357,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     @Volatile
     private var userPausedListening = false
     private var directPushToTalk = false
+    @Volatile
     private var isRecognizerActive = false
     @Volatile
     private var cachedWakeWordEnabled = false
@@ -287,15 +365,42 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     private var voskJob: Job? = null
 
     private val pendingRestartRunnable = Runnable {
-        if (continuousMode && !userPausedListening && !isSpeakingNow) {
+        if (continuousMode && !userPausedListening && !pausedForDialog && !isSpeakingNow && !RaphaelVoiceBus.isProcessing()) {
             startVoiceEngines(forceRestart = false)
         }
     }
 
     private fun scheduleMicRestart(delayMs: Long = 450L) {
         mainHandler.removeCallbacks(pendingRestartRunnable)
-        if (continuousMode && !userPausedListening && !isSpeakingNow) {
+        if (continuousMode && !userPausedListening && !pausedForDialog && !isSpeakingNow) {
             mainHandler.postDelayed(pendingRestartRunnable, delayMs)
+        }
+    }
+
+    private fun startMicKeepAliveWatchdog() {
+        micKeepAliveJob?.cancel()
+        micKeepAliveJob = serviceScope.launch {
+            while (isActive) {
+                delay(5000L)
+                if (!continuousMode || userPausedListening || pausedForDialog || isSpeakingNow || RaphaelVoiceBus.isProcessing()) {
+                    continue
+                }
+                val hasMic = ContextCompat.checkSelfPermission(this@RaphaelVoiceService, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (!hasMic) continue
+
+                val voskAlive = voskJob?.isActive == true
+                val audioAlive = audioMonitorJob?.isActive == true
+                val recAlive = isRecognizerActive
+                val anyEngineActive = voskAlive || audioAlive || recAlive
+                val now = System.currentTimeMillis()
+                val staleActivity = lastMicActivityAtMs > 0L && (now - lastMicActivityAtMs) > 20_000L
+
+                if (!anyEngineActive || staleActivity) {
+                    lastMicActivityAtMs = now
+                    startVoiceEngines(forceRestart = staleActivity)
+                }
+            }
         }
     }
 
@@ -311,6 +416,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             continuousMode = s.continuousListening
             cachedWakeWordEnabled = s.wakeWordEnabled
         }
+        startMicKeepAliveWatchdog()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -318,15 +424,18 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         when (intent?.action) {
             ACTION_START_CONTINUOUS -> {
                 userPausedListening = false
+                pausedForDialog = false
                 continuousMode = true
                 directPushToTalk = false
                 acquireLockscreenWakeLock()
                 if (!isSpeakingNow) {
-                    startVoiceEngines(forceRestart = false)
+                    val stale = lastMicActivityAtMs > 0L && (System.currentTimeMillis() - lastMicActivityAtMs) > 18_000L
+                    startVoiceEngines(forceRestart = stale)
                 }
             }
             ACTION_LISTEN_ONCE -> {
                 userPausedListening = false
+                pausedForDialog = false
                 directPushToTalk = true
                 stopSpeakingInternal()
                 serviceScope.launch {
@@ -336,26 +445,33 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     startVoiceEngines(forceRestart = true)
                 }
             }
+            ACTION_PAUSE_FOR_DIALOG -> {
+                pausedForDialog = true
+                stopVoiceEngines("A ouvir no diálogo de voz...")
+            }
             ACTION_STOP_LISTENING -> {
                 userPausedListening = true
+                pausedForDialog = false
                 continuousMode = false
                 directPushToTalk = false
                 releaseLockscreenWakeLock()
                 stopVoiceEngines("Escuta pausada pelo utilizador.")
             }
             ACTION_SPEAK -> {
+                pausedForDialog = false
                 val text = intent.getStringExtra(EXTRA_SPEAK_TEXT).orEmpty()
                 if (text.isNotBlank()) speakInternal(text)
             }
             ACTION_STOP_SPEAKING -> {
+                pausedForDialog = false
                 stopSpeakingInternal()
-                if (continuousMode && !userPausedListening) scheduleMicRestart(300L)
+                if (continuousMode && !userPausedListening) scheduleMicRestart(350L)
             }
             null -> {
                 // Service restarted by Android (START_STICKY): restore continuous listening if enabled
                 serviceScope.launch {
                     val s = config.currentSettings()
-                    if (s.continuousListening && !userPausedListening) {
+                    if (s.continuousListening && !userPausedListening && !pausedForDialog) {
                         continuousMode = true
                         acquireLockscreenWakeLock()
                         if (!isSpeakingNow) startVoiceEngines(forceRestart = false)
@@ -376,6 +492,9 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        engineGeneration.incrementAndGet()
+        micKeepAliveJob?.cancel()
+        micKeepAliveJob = null
         mainHandler.removeCallbacksAndMessages(null)
         releaseLockscreenWakeLock()
         stopVoiceEngines("Serviço vocal encerrado.")
@@ -460,6 +579,13 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 }
             })
 
+            // Pre-cache best PT voice ONCE during init so utterances start with zero IPC lag
+            serviceScope.launch {
+                val langTag = runCatching { config.currentSettings().languageTag }.getOrDefault("pt-PT")
+                val preferredLocale = localeForTag(langTag)
+                applyBestAvailableTtsLocale(preferredLocale, langTag, force = true)
+            }
+
             // Inspect offline Portuguese TTS availability for the 3-pillar Offline screen
             runCatching {
                 val offlinePtVoices = tts?.voices?.filter { v ->
@@ -514,8 +640,9 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         mainHandler.post {
             speechWatchdogJob?.cancel()
             isSpeakingNow = false
-            if (continuousMode && !userPausedListening) {
-                scheduleMicRestart(450L)
+            RaphaelVoiceBus.markSpeechFinished()
+            if (continuousMode && !userPausedListening && !pausedForDialog) {
+                scheduleMicRestart(1050L)
             } else {
                 RaphaelVoiceBus.update {
                     it.copy(
@@ -531,8 +658,9 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         speechWatchdogJob?.cancel()
         speechWatchdogJob = null
         isSpeakingNow = false
-        if (continuousMode && !userPausedListening) {
-            scheduleMicRestart(450L)
+        RaphaelVoiceBus.markSpeechFinished()
+        if (continuousMode && !userPausedListening && !pausedForDialog) {
+            scheduleMicRestart(1050L)
         } else {
             RaphaelVoiceBus.update {
                 it.copy(
@@ -733,13 +861,14 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         pauseAllAudioCaptureForSpeech()
 
         // Safety watchdog: never let a dropped TTS/MediaPlayer callback freeze the mic forever
-        val estimatedMs = (rawText.length * 65L).coerceIn(8_000L, 45_000L)
+        val estimatedMs = (rawText.length * 55L).coerceIn(7_000L, 42_000L)
         speechWatchdogJob = serviceScope.launch {
             delay(estimatedMs)
             if (isSpeakingNow) {
                 isSpeakingNow = false
-                if (continuousMode && !userPausedListening) {
-                    scheduleMicRestart(350L)
+                RaphaelVoiceBus.markSpeechFinished()
+                if (continuousMode && !userPausedListening && !pausedForDialog) {
+                    scheduleMicRestart(900L)
                 }
             }
         }
@@ -750,20 +879,23 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             if (!settings.voiceOutputEnabled) {
                 speechWatchdogJob?.cancel()
                 isSpeakingNow = false
-                if (continuousMode && !userPausedListening) scheduleMicRestart(300L)
+                RaphaelVoiceBus.markSpeechFinished()
+                if (continuousMode && !userPausedListening && !pausedForDialog) scheduleMicRestart(300L)
                 return@launch
             }
 
-            val cleanSpeechText = prepareSpeechChunks(rawText).joinToString(" ")
-            if (cleanSpeechText.isBlank()) {
+            val chunks = prepareSpeechChunks(rawText)
+            val cleanSpeechText = chunks.joinToString(" ")
+            if (chunks.isEmpty() || cleanSpeechText.isBlank()) {
                 speechWatchdogJob?.cancel()
                 isSpeakingNow = false
-                if (continuousMode && !userPausedListening) scheduleMicRestart(300L)
+                RaphaelVoiceBus.markSpeechFinished()
+                if (continuousMode && !userPausedListening && !pausedForDialog) scheduleMicRestart(300L)
                 return@launch
             }
+            RaphaelVoiceBus.recordSpokenText(cleanSpeechText)
 
-            // 1. Fast cloud TTS with 60s circuit breaker: tries selected engine ONCE (max ~3s);
-            //    if slow/unreachable, falls back INSTANTLY to local Android TTS with zero multi-host stalling!
+            // 1. Skip cloud TTS completely when ANDROID_LOCAL is selected (zero latency!).
             val selectedEngine = settings.keylessVoiceEngine
             val now = System.currentTimeMillis()
             val cloudAllowed = !settings.offlineAiMode &&
@@ -782,7 +914,6 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     else -> tryPlayKeylessCloudVoice(cleanSpeechText, selectedEngine, cloudId, settings)
                 }
                 if (ok) return@launch
-                // Trip circuit breaker for 60s so next replies speak instantaneously via local TTS
                 if (selectedEngine != KeylessVoiceEngine.ELEVENLABS && selectedEngine != KeylessVoiceEngine.EDGE_TTS_SERVER) {
                     cloudTtsBackoffUntilMs = System.currentTimeMillis() + 60_000L
                 }
@@ -800,25 +931,12 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 return@launch
             }
 
-            val preferredLocale = when (settings.languageTag) {
-                "pt-BR" -> Locale("pt", "BR")
-                "en-US" -> Locale.US
-                "es-ES" -> Locale("es", "ES")
-                else -> Locale("pt", "PT")
-            }
-            applyBestAvailableTtsLocale(preferredLocale)
+            val preferredLocale = localeForTag(settings.languageTag)
+            applyBestAvailableTtsLocale(preferredLocale, settings.languageTag, force = false)
             val pitch = settings.voicePitch.coerceIn(0.6f, 1.3f)
-            val rate = settings.voiceRate.coerceIn(0.7f, 1.6f)
+            val rate = settings.voiceRate.coerceIn(0.7f, 1.8f)
             tts?.setPitch(pitch)
             tts?.setSpeechRate(rate)
-
-            val chunks = prepareSpeechChunks(rawText)
-            if (chunks.isEmpty()) {
-                speechWatchdogJob?.cancel()
-                isSpeakingNow = false
-                if (continuousMode && !userPausedListening) scheduleMicRestart(300L)
-                return@launch
-            }
 
             // 2. Opt-in experimental robotic DSP WAV path WITH strict 3.5s safety timeout!
             if (settings.roboticVoiceEnabled) {
@@ -1065,8 +1183,16 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun applyBestAvailableTtsLocale(preferred: Locale) {
+    private fun localeForTag(languageTag: String): Locale = when (languageTag) {
+        "pt-BR" -> Locale("pt", "BR")
+        "en-US" -> Locale.US
+        "es-ES" -> Locale("es", "ES")
+        else -> Locale("pt", "PT")
+    }
+
+    private fun applyBestAvailableTtsLocale(preferred: Locale, languageTag: String, force: Boolean = false) {
         val engine = tts ?: return
+        if (!force && cachedVoiceLangTag == languageTag) return
         val candidates = listOf(
             preferred,
             Locale("pt", "BR"),
@@ -1077,29 +1203,29 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         for (loc in candidates) {
             val res = runCatching { engine.setLanguage(loc) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
             if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
-                // Pick the clearest high-quality Portuguese voice available on this phone
+                // Pick best local Portuguese voice ONCE per language change (no per-utterance Binder IPC stall!)
                 runCatching {
-                    val online = isNetworkAvailable()
                     val bestVoice = engine.voices
                         ?.filter { v ->
                             v.locale.language.equals("pt", ignoreCase = true) &&
-                                (online || !v.isNetworkConnectionRequired)
+                                !v.isNetworkConnectionRequired
                         }
                         ?.maxByOrNull { v ->
                             var score = v.quality
                             if (v.locale.country.equals(preferred.country, ignoreCase = true)) score += 200
                             val name = v.name.lowercase(Locale.ROOT)
                             if ("male" in name || "ptd" in name || "sfs" in name) score += 80
-                            if (!v.isNetworkConnectionRequired) score += 40
                             score
                         }
                     if (bestVoice != null) {
                         engine.voice = bestVoice
                     }
                 }
+                cachedVoiceLangTag = languageTag
                 return
             }
         }
+        cachedVoiceLangTag = languageTag
     }
 
     private fun prepareSpeechChunks(rawText: String): List<String> {
@@ -1113,30 +1239,36 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
 
         if (cleaned.isBlank()) return emptyList()
 
-        val maxChunkLen = minOf(260, (TextToSpeech.getMaxSpeechInputLength() - 100).coerceAtLeast(180))
+        // Short first chunk (110 chars) lets TTS begin speaking immediately on 32-bit Android
+        val firstChunkMax = 110
+        val defaultChunkMax = minOf(240, (TextToSpeech.getMaxSpeechInputLength() - 100).coerceAtLeast(180))
         val sentences = cleaned.split(Regex("(?<=[.!?;:])\\s+"))
         val chunks = mutableListOf<String>()
         val current = StringBuilder()
 
+        fun currentLimit(): Int = if (chunks.isEmpty()) firstChunkMax else defaultChunkMax
+
         for (sentence in sentences) {
             val s = sentence.trim()
             if (s.isEmpty()) continue
-            if (s.length > maxChunkLen) {
+            val limit = currentLimit()
+            if (s.length > limit) {
                 if (current.isNotEmpty()) {
                     chunks.add(current.toString().trim())
                     current.setLength(0)
                 }
                 var start = 0
                 while (start < s.length) {
-                    var end = (start + maxChunkLen).coerceAtMost(s.length)
+                    val segLimit = currentLimit()
+                    var end = (start + segLimit).coerceAtMost(s.length)
                     if (end < s.length) {
                         val lastSpace = s.lastIndexOf(' ', end)
-                        if (lastSpace > start + 40) end = lastSpace
+                        if (lastSpace > start + 35) end = lastSpace
                     }
                     chunks.add(s.substring(start, end).trim())
                     start = end
                 }
-            } else if (current.length + s.length + 1 <= maxChunkLen) {
+            } else if (current.length + s.length + 1 <= limit) {
                 if (current.isNotEmpty()) current.append(' ')
                 current.append(s)
             } else {
@@ -1161,13 +1293,14 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         pendingSpeakText = null
         lastUtteranceId = null
         isSpeakingNow = false
+        RaphaelVoiceBus.markSpeechFinished()
         pendingRobotFiles.values.forEach { (f, _) -> runCatching { f.delete() } }
         pendingRobotFiles.clear()
         releaseRobotPlayer()
         tts?.stop()
         RaphaelVoiceBus.update {
             it.copy(
-                phase = if (continuousMode && !userPausedListening) HologramPhase.LISTENING else HologramPhase.IDLE,
+                phase = if (continuousMode && !userPausedListening && !pausedForDialog) HologramPhase.LISTENING else HologramPhase.IDLE,
                 statusExplanation = "Pronto para ouvir."
             )
         }
@@ -1251,8 +1384,9 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun startIndependentContinuousAudioEngine(forceRestart: Boolean) {
-        if (isSpeakingNow) return
+        if (isSpeakingNow || userPausedListening || pausedForDialog) return
         if (forceRestart) {
+            engineGeneration.incrementAndGet()
             audioMonitorJob?.cancel()
             audioMonitorJob = null
         } else if (audioMonitorJob?.isActive == true) {
@@ -1262,6 +1396,8 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
+        val myGen = engineGeneration.incrementAndGet()
+        lastMicActivityAtMs = System.currentTimeMillis()
         val initialStatus = if (directPushToTalk) {
             "Núcleo independente a ouvir — fale agora..."
         } else {
@@ -1280,6 +1416,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         promoteToForeground("Microfone independente ativo (ecrã bloqueado suportado)")
 
         audioMonitorJob = serviceScope.launch(Dispatchers.IO) {
+            if (myGen != engineGeneration.get()) return@launch
             val sampleRate = 16000
             val minBuf = AudioRecord.getMinBufferSize(
                 sampleRate,
@@ -1290,12 +1427,14 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
 
             val recorder = createBestAudioRecord(sampleRate, minBuf * 3)
             if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
-                RaphaelVoiceBus.update {
-                    it.copy(
-                        phase = HologramPhase.SUSPENDED,
-                        isMicrophoneActive = false,
-                        statusExplanation = "O Android suspendeu o acesso ao microfone. Verifique permissões e bateria."
-                    )
+                if (myGen == engineGeneration.get()) {
+                    RaphaelVoiceBus.update {
+                        it.copy(
+                            phase = HologramPhase.SUSPENDED,
+                            isMicrophoneActive = false,
+                            statusExplanation = "O Android suspendeu o acesso ao microfone. Verifique permissões e bateria."
+                        )
+                    }
                 }
                 recorder?.release()
                 return@launch
@@ -1315,12 +1454,14 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
 
             try {
                 recorder.startRecording()
-                while (isActive && !isSpeakingNow && (continuousMode || directPushToTalk)) {
+                while (isActive && myGen == engineGeneration.get() && !isSpeakingNow && !userPausedListening && !pausedForDialog && (continuousMode || directPushToTalk)) {
                     val read = recorder.read(frameBuffer, 0, frameSize)
                     if (read <= 0) {
                         delay(20)
                         continue
                     }
+                    lastMicActivityAtMs = System.currentTimeMillis()
+                    if (myGen != engineGeneration.get()) break
 
                     var sumSq = 0.0
                     for (i in 0 until read) {
@@ -1420,16 +1561,18 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     recorder.stop()
                     recorder.release()
                 }
-                if (continuousMode && !userPausedListening && !isSpeakingNow && isActive) {
-                    scheduleMicRestart(500L)
-                } else if (!continuousMode && !isSpeakingNow) {
-                    RaphaelVoiceBus.update {
-                        it.copy(
-                            phase = HologramPhase.IDLE,
-                            isMicrophoneActive = false,
-                            audioLevel = 0f,
-                            partialTranscript = ""
-                        )
+                if (myGen == engineGeneration.get()) {
+                    if (continuousMode && !userPausedListening && !pausedForDialog && !isSpeakingNow && isActive) {
+                        scheduleMicRestart(500L)
+                    } else if (!continuousMode && !isSpeakingNow) {
+                        RaphaelVoiceBus.update {
+                            it.copy(
+                                phase = HologramPhase.IDLE,
+                                isMicrophoneActive = false,
+                                audioLevel = 0f,
+                                partialTranscript = ""
+                            )
+                        }
                     }
                 }
             }
@@ -1511,17 +1654,22 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         languageTag: String,
         preferOffline: Boolean = false
     ) {
+        val myGen = engineGeneration.incrementAndGet()
         mainHandler.post {
-            if (isSpeakingNow) return@post
+            if (myGen != engineGeneration.get() || isSpeakingNow || userPausedListening || pausedForDialog) return@post
             try {
+                if (forceRestart) {
+                    runCatching {
+                        speechRecognizer?.cancel()
+                        speechRecognizer?.destroy()
+                    }
+                    speechRecognizer = null
+                    isRecognizerActive = false
+                }
                 if (speechRecognizer == null) {
                     speechRecognizer = SpeechRecognizer.createSpeechRecognizer(applicationContext).apply {
-                        setRecognitionListener(createOfflineRecognitionListener())
+                        setRecognitionListener(createOfflineRecognitionListener(myGen))
                     }
-                }
-                if (forceRestart && isRecognizerActive) {
-                    runCatching { speechRecognizer?.cancel() }
-                    isRecognizerActive = false
                 }
                 if (isRecognizerActive) return@post
 
@@ -1534,10 +1682,14 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     }
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 800L)
                 }
                 isRecognizerActive = true
+                lastMicActivityAtMs = System.currentTimeMillis()
                 speechRecognizer?.startListening(intent)
-                val modeDesc = if (preferOffline) "Escuta offline ativa (diga Rapha ou Raphael)." else "Escuta ativa online/offline (diga Rapha ou Raphael)."
+                val modeDesc = if (preferOffline) "Escuta offline ativa (sempre ativa)." else "Escuta contínua sempre ativa."
                 RaphaelVoiceBus.update {
                     it.copy(
                         phase = HologramPhase.LISTENING,
@@ -1548,7 +1700,13 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 }
             } catch (_: Exception) {
                 isRecognizerActive = false
-                if (isFirebaseReady(applicationContext) && isNetworkAvailable()) {
+                runCatching {
+                    speechRecognizer?.destroy()
+                    speechRecognizer = null
+                }
+                if (continuousMode && !userPausedListening && !pausedForDialog && !isSpeakingNow) {
+                    scheduleMicRestart(1200L)
+                } else if (isFirebaseReady(applicationContext) && isNetworkAvailable()) {
                     startIndependentContinuousAudioEngine(forceRestart = true)
                 } else {
                     RaphaelVoiceBus.update {
@@ -1564,8 +1722,9 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun startVoskOfflineEngine(forceRestart: Boolean, modelId: String) {
-        if (isSpeakingNow) return
+        if (isSpeakingNow || userPausedListening || pausedForDialog) return
         if (forceRestart) {
+            engineGeneration.incrementAndGet()
             voskJob?.cancel()
             voskJob = null
         } else if (voskJob?.isActive == true) {
@@ -1575,6 +1734,8 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
+        val myGen = engineGeneration.incrementAndGet()
+        lastMicActivityAtMs = System.currentTimeMillis()
         val spec = VoskOfflineSpeechManager.modelSpecFor(modelId)
         RaphaelVoiceBus.update {
             it.copy(
@@ -1589,16 +1750,19 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         promoteToForeground("Voz offline própria (Vosk) ativa")
 
         voskJob = serviceScope.launch(Dispatchers.IO) {
+            if (myGen != engineGeneration.get()) return@launch
             val recognizerRes = VoskOfflineSpeechManager.createRecognizerResult(applicationContext, modelId, 16000f)
             val recognizer = recognizerRes.getOrElse { err ->
-                val detail = err.localizedMessage ?: "Falha ao carregar o modelo Vosk offline."
-                RaphaelVoiceBus.update {
-                    it.copy(
-                        phase = HologramPhase.SUSPENDED,
-                        isMicrophoneActive = false,
-                        usingVoskOffline = false,
-                        statusExplanation = "Erro Vosk: $detail"
-                    )
+                if (myGen == engineGeneration.get()) {
+                    val detail = err.localizedMessage ?: "Falha ao carregar o modelo Vosk offline."
+                    RaphaelVoiceBus.update {
+                        it.copy(
+                            phase = HologramPhase.SUSPENDED,
+                            isMicrophoneActive = false,
+                            usingVoskOffline = false,
+                            statusExplanation = "Erro Vosk: $detail"
+                        )
+                    }
                 }
                 return@launch
             }
@@ -1617,13 +1781,18 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
                 runCatching { recognizer.close() }
                 recorder?.release()
-                RaphaelVoiceBus.update {
-                    it.copy(
-                        phase = HologramPhase.SUSPENDED,
-                        isMicrophoneActive = false,
-                        usingVoskOffline = false,
-                        statusExplanation = "Microfone indisponível no momento. Feche outras apps de áudio."
-                    )
+                if (myGen == engineGeneration.get()) {
+                    RaphaelVoiceBus.update {
+                        it.copy(
+                            phase = HologramPhase.SUSPENDED,
+                            isMicrophoneActive = false,
+                            usingVoskOffline = false,
+                            statusExplanation = "Microfone indisponível no momento. Feche outras apps de áudio."
+                        )
+                    }
+                    if (continuousMode && !userPausedListening && !pausedForDialog) {
+                        scheduleMicRestart(1800L)
+                    }
                 }
                 return@launch
             }
@@ -1633,25 +1802,29 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             val modeText = if (directPushToTalk) {
                 "Voz offline Vosk (${spec.shortLabel}) a ouvir — fale agora..."
             } else {
-                "Voz offline Vosk (${spec.shortLabel}) ativa — sem internet!"
+                "Voz offline Vosk (${spec.shortLabel}) sempre ativa!"
             }
-            RaphaelVoiceBus.update {
-                it.copy(
-                    phase = HologramPhase.LISTENING,
-                    isMicrophoneActive = true,
-                    usingVoskOffline = true,
-                    statusExplanation = modeText
-                )
+            if (myGen == engineGeneration.get()) {
+                RaphaelVoiceBus.update {
+                    it.copy(
+                        phase = HologramPhase.LISTENING,
+                        isMicrophoneActive = true,
+                        usingVoskOffline = true,
+                        statusExplanation = modeText
+                    )
+                }
             }
 
             try {
                 recorder.startRecording()
-                while (isActive && !isSpeakingNow && (continuousMode || directPushToTalk)) {
+                while (isActive && myGen == engineGeneration.get() && !isSpeakingNow && !userPausedListening && !pausedForDialog && (continuousMode || directPushToTalk)) {
                     val read = recorder.read(buffer, 0, buffer.size)
                     if (read <= 0) {
                         delay(15)
                         continue
                     }
+                    lastMicActivityAtMs = System.currentTimeMillis()
+                    if (myGen != engineGeneration.get()) break
 
                     var sumSq = 0.0
                     for (i in 0 until read) {
@@ -1665,11 +1838,11 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     RaphaelVoiceBus.update { it.copy(audioLevel = level) }
 
                     val finalized = recognizer.acceptWaveForm(byteBuffer, read * 2)
-                    if (finalized) {
+                    if (finalized && myGen == engineGeneration.get()) {
                         val json = runCatching { JSONObject(recognizer.result) }.getOrNull()
                         val spoken = json?.optString("text")?.trim().orEmpty()
                         RaphaelVoiceBus.update { it.copy(partialTranscript = "") }
-                        if (spoken.isNotBlank()) {
+                        if (spoken.isNotBlank() && !isSpeakingNow && !RaphaelVoiceBus.isProcessing() && !RaphaelVoiceBus.isInEchoCooldown()) {
                             val wasDirect = directPushToTalk
                             directPushToTalk = false
                             val lower = spoken.lowercase(Locale.ROOT)
@@ -1677,10 +1850,10 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                             if (wasDirect || !continuousMode || hasWake || !cachedWakeWordEnabled) {
                                 val cleaned = spoken.replace(Regex("(?i)\\b(ei|oi|ola|olá)?\\s*(raphael|rafael|rapha|rafa)\\b[,:\\s]*"), "").trim()
                                 val finalText = cleaned.ifBlank { spoken }
-                                val normKey = finalText.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+                                val normKey = RaphaelVoiceBus.normalizeCommandText(finalText)
                                 val nowMs = System.currentTimeMillis()
-                                val isDup = normKey == lastVoskNormalized && (nowMs - lastVoskAtMs) < 2800L
-                                if (!isDup && !isSpeakingNow) {
+                                val isDup = normKey == lastVoskNormalized && (nowMs - lastVoskAtMs) < 6000L
+                                if (!isDup && !RaphaelVoiceBus.isEchoOfLastSpeech(finalText)) {
                                     lastVoskNormalized = normKey
                                     lastVoskAtMs = nowMs
                                     RaphaelVoiceBus.emitCommand(RecognizedCommandEvent(finalText, fromWakeWord = hasWake))
@@ -1692,7 +1865,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                                 }
                             }
                         }
-                    } else {
+                    } else if (myGen == engineGeneration.get() && !isSpeakingNow && !RaphaelVoiceBus.isProcessing()) {
                         val pJson = runCatching { JSONObject(recognizer.partialResult) }.getOrNull()
                         val partial = pJson?.optString("partial")?.trim().orEmpty()
                         if (partial.isNotBlank()) {
@@ -1701,16 +1874,18 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     }
                 }
             } catch (_: Exception) {
-                if (!isSpeakingNow && continuousMode && !userPausedListening) {
-                    scheduleMicRestart(2200L)
-                } else if (!isSpeakingNow) {
-                    RaphaelVoiceBus.update {
-                        it.copy(
-                            phase = HologramPhase.SUSPENDED,
-                            isMicrophoneActive = false,
-                            usingVoskOffline = false,
-                            statusExplanation = "Escuta offline interrompida. Toque no holograma para retomar."
-                        )
+                if (myGen == engineGeneration.get()) {
+                    if (!isSpeakingNow && continuousMode && !userPausedListening && !pausedForDialog) {
+                        scheduleMicRestart(1800L)
+                    } else if (!isSpeakingNow) {
+                        RaphaelVoiceBus.update {
+                            it.copy(
+                                phase = HologramPhase.SUSPENDED,
+                                isMicrophoneActive = false,
+                                usingVoskOffline = false,
+                                statusExplanation = "Escuta offline interrompida. Toque no holograma para retomar."
+                            )
+                        }
                     }
                 }
             } finally {
@@ -1719,16 +1894,18 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     recorder.release()
                 }
                 runCatching { recognizer.close() }
-                if (continuousMode && !userPausedListening && !isSpeakingNow && isActive) {
-                    scheduleMicRestart(500L)
-                } else if (!continuousMode && !isSpeakingNow) {
-                    RaphaelVoiceBus.update {
-                        it.copy(
-                            phase = HologramPhase.IDLE,
-                            isMicrophoneActive = false,
-                            audioLevel = 0f,
-                            partialTranscript = ""
-                        )
+                if (myGen == engineGeneration.get()) {
+                    if (continuousMode && !userPausedListening && !pausedForDialog && !isSpeakingNow && isActive) {
+                        scheduleMicRestart(500L)
+                    } else if (!continuousMode && !isSpeakingNow) {
+                        RaphaelVoiceBus.update {
+                            it.copy(
+                                phase = HologramPhase.IDLE,
+                                isMicrophoneActive = false,
+                                audioLevel = 0f,
+                                partialTranscript = ""
+                            )
+                        }
                     }
                 }
             }
@@ -1747,6 +1924,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun pauseAllAudioCaptureForSpeech() {
+        engineGeneration.incrementAndGet()
         startEnginesJob?.cancel()
         startEnginesJob = null
         audioMonitorJob?.cancel()
@@ -1759,6 +1937,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun stopVoiceEngines(reason: String) {
+        engineGeneration.incrementAndGet()
         mainHandler.removeCallbacks(pendingRestartRunnable)
         startEnginesJob?.cancel()
         startEnginesJob = null
@@ -1789,16 +1968,24 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun createOfflineRecognitionListener() = object : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) = Unit
+    private fun createOfflineRecognitionListener(myGen: Long) = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            if (myGen == engineGeneration.get()) {
+                lastMicActivityAtMs = System.currentTimeMillis()
+            }
+        }
 
         override fun onBeginningOfSpeech() {
+            if (myGen != engineGeneration.get()) return
+            lastMicActivityAtMs = System.currentTimeMillis()
             if (isSpeakingNow || tts?.isSpeaking == true) {
                 stopSpeakingInternal()
             }
         }
 
         override fun onRmsChanged(rmsdB: Float) {
+            if (myGen != engineGeneration.get()) return
+            lastMicActivityAtMs = System.currentTimeMillis()
             if (!isSpeakingNow) {
                 val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
                 RaphaelVoiceBus.update { it.copy(audioLevel = normalized) }
@@ -1807,21 +1994,41 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
 
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() {
-            isRecognizerActive = false
+            if (myGen == engineGeneration.get()) {
+                isRecognizerActive = false
+            }
         }
 
         override fun onError(error: Int) {
+            if (myGen != engineGeneration.get()) return
             isRecognizerActive = false
-            if (isSpeakingNow) return
+            lastMicActivityAtMs = System.currentTimeMillis()
+            if (isSpeakingNow || userPausedListening || pausedForDialog) return
+
+            // Destroy & recreate SpeechRecognizer on real errors (prevents permanent dead mic on OEM ROMs)
+            val needsRecreate = error != SpeechRecognizer.ERROR_NO_MATCH &&
+                error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            if (needsRecreate) {
+                runCatching {
+                    speechRecognizer?.cancel()
+                    speechRecognizer?.destroy()
+                }
+                speechRecognizer = null
+            }
+
             if (continuousMode) {
                 val backoffMs = when (error) {
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1400L
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
                     SpeechRecognizer.ERROR_NO_MATCH,
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 450L
-                    else -> 1100L
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 400L
+                    else -> 1000L
                 }
                 mainHandler.removeCallbacks(pendingRestartRunnable)
-                mainHandler.postDelayed(pendingRestartRunnable, backoffMs)
+                mainHandler.postDelayed({
+                    if (continuousMode && !userPausedListening && !pausedForDialog && !isSpeakingNow && !RaphaelVoiceBus.isProcessing()) {
+                        startVoiceEngines(forceRestart = needsRecreate)
+                    }
+                }, backoffMs)
             } else {
                 directPushToTalk = false
                 val msg = when (error) {
@@ -1844,11 +2051,13 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
 
         override fun onResults(results: Bundle?) {
+            if (myGen != engineGeneration.get()) return
             isRecognizerActive = false
-            if (isSpeakingNow) return
+            lastMicActivityAtMs = System.currentTimeMillis()
+            if (isSpeakingNow || userPausedListening || pausedForDialog) return
             val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
             RaphaelVoiceBus.update { it.copy(partialTranscript = "") }
-            if (spoken.isNotBlank()) {
+            if (spoken.isNotBlank() && !RaphaelVoiceBus.isProcessing() && !RaphaelVoiceBus.isInEchoCooldown()) {
                 val wasDirect = directPushToTalk
                 directPushToTalk = false
                 val lower = spoken.lowercase(Locale.ROOT)
@@ -1856,16 +2065,18 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 if (wasDirect || !continuousMode || hasWake || !isWakeWordStrictlyRequired()) {
                     val cleaned = spoken.replace(Regex("(?i)\\b(ei|oi|olá|ola)?\\s*(raphael|rafael|rapha|rafa)\\b[,:\\s]*"), "").trim()
                     val finalText = cleaned.ifBlank { spoken }
-                    val normKey = finalText.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ").trim()
+                    val normKey = RaphaelVoiceBus.normalizeCommandText(finalText)
                     val nowMs = System.currentTimeMillis()
-                    // Android SpeechRecognizer famously fires onResults twice on several OEM ROMs
-                    if (normKey != lastRecognizerNormalized || (nowMs - lastRecognizerAtMs) >= 2800L) {
+                    // Android SpeechRecognizer fires duplicate onResults on several OEM ROMs
+                    if ((normKey != lastRecognizerNormalized || (nowMs - lastRecognizerAtMs) >= 6000L) &&
+                        !RaphaelVoiceBus.isEchoOfLastSpeech(finalText)
+                    ) {
                         lastRecognizerNormalized = normKey
                         lastRecognizerAtMs = nowMs
                         RaphaelVoiceBus.emitCommand(RecognizedCommandEvent(finalText, fromWakeWord = hasWake))
                     }
                     if (continuousMode && !userPausedListening && !isSpeakingNow) {
-                        scheduleMicRestart(700L)
+                        scheduleMicRestart(750L)
                     }
                 } else {
                     RaphaelVoiceBus.update {
@@ -1874,7 +2085,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     scheduleMicRestart(400L)
                 }
             } else if (continuousMode && !userPausedListening && !isSpeakingNow) {
-                scheduleMicRestart(400L)
+                scheduleMicRestart(450L)
             } else {
                 directPushToTalk = false
                 RaphaelVoiceBus.update {
@@ -1886,7 +2097,8 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         private fun isWakeWordStrictlyRequired(): Boolean = cachedWakeWordEnabled
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (isSpeakingNow) return
+            if (myGen != engineGeneration.get() || isSpeakingNow || RaphaelVoiceBus.isProcessing()) return
+            lastMicActivityAtMs = System.currentTimeMillis()
             val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
             if (partial.isNotBlank()) {
                 RaphaelVoiceBus.update { it.copy(partialTranscript = partial) }
