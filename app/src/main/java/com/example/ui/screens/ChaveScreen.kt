@@ -139,7 +139,10 @@ fun ChaveScreen(
     onSaveWebSearchKey: (String) -> Unit,
     onTestActiveProvider: () -> Unit,
     onDiagnoseAllKeys: () -> Unit = {},
-    onOpenAiCatalog: () -> Unit
+    onOpenAiCatalog: () -> Unit,
+    canEditSpecializedKeys: Boolean = true,
+    onSaveSpecializedAgentKey: (String, String) -> Unit = { _, _ -> },
+    onRequestCreatorUnlock: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var editingProvider by remember { mutableStateOf<AiProviderType?>(null) }
@@ -517,6 +520,14 @@ fun ChaveScreen(
                 Text("Chave Brave grátis")
             }
         }
+
+        Spacer(modifier = Modifier.height(18.dp))
+        com.example.ui.components.SpecializedAgentsSection(
+            settings = settings,
+            canEditKeys = canEditSpecializedKeys,
+            onSaveAgentKey = onSaveSpecializedAgentKey,
+            onRequestUnlock = onRequestCreatorUnlock
+        )
 
         Spacer(modifier = Modifier.height(16.dp))
         Button(

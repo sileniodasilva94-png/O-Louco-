@@ -4,6 +4,7 @@ import com.example.config.RaphaelSettings
 import com.example.core.SecretaryManager
 import com.example.data.CreationItemEntity
 import com.example.data.MemoryRepository
+import com.example.security.CreatorSecurityManager
 import com.example.system.RaphaelToolbox
 import kotlinx.coroutines.flow.first
 import java.text.Normalizer
@@ -32,6 +33,11 @@ class OfflineBrainEngine(
     )
 
     private val offlineKnowledge = listOf(
+        KnowledgeEntry(
+            keywords = listOf("guine bissau", "guine-bissau", "bissau", "bafata", "gabu", "cacheu", "bolama", "bijagos"),
+            title = "Guiné-Bissau",
+            answer = "A Guiné-Bissau situa-se na África Ocidental, com capital em Bissau. A língua oficial é o português (com o crioulo guineense muito falado) e a moeda é o Franco CFA (XOF). Regiões importantes: Bissau, Bafatá, Gabú, Cacheu, Oio, Biombo, Quinara, Tombali e Bolama/Bijagós. Para baixar o mapa oficial, abra Estúdio > Mapas > Baixar Mapa de Guiné-Bissau."
+        ),
         KnowledgeEntry(
             keywords = listOf("angola", "luanda", "moeda de angola", "kwanza"),
             title = "Angola",
@@ -142,8 +148,32 @@ class OfflineBrainEngine(
     ): OrchestratorOutput {
         val raw = userInput.trim()
         val norm = normalize(raw)
-        val title = settings.userTitle
+        val isCreator = CreatorSecurityManager.isVerified()
+        val title = if (isCreator) settings.userTitle else "Utilizador"
         val providerLabel = if (isForcedOfflineMode) "IA OFFLINE (MODO)" else "IA OFFLINE LOCAL"
+
+        // Jokes, interesting topics & playful interaction (works 100% offline!)
+        if (norm.contains("piada") || norm.contains("faz me rir") || norm.contains("conta uma")) {
+            val jokes = listOf(
+                "Por que o programador confundiu o Halloween com o Natal? Porque OCT 31 == DEC 25!",
+                "O telemóvel foi ao médico. O médico disse: 'O seu problema é falta de memória.' E ele respondeu: 'Que problema?'",
+                "Qual é o animal mais antigo do mundo? A zebra — porque ainda está a preto e branco!",
+                "Por que o Wi-Fi não conta segredos? Porque qualquer pessoa pode apanhar o sinal!"
+            )
+            val chosen = jokes[(System.currentTimeMillis() % jokes.size).toInt()]
+            val prefix = if (isCreator) "Com todo o gosto, meu Senhor $title. " else "Uma rápida, já que insiste: "
+            return OrchestratorOutput("$prefix$chosen\n\nQuer mais uma ou prefere um desafio de lógica?", RaphaelAgent.PESSOAL, providerLabel)
+        }
+        if (norm.contains("tema") || norm.contains("assunto") || norm.contains("conversa comigo") || norm.contains("tedio")) {
+            val topics = listOf(
+                "Se pudesse dominar qualquer tecnologia nos próximos 6 meses — IA, robótica ou desenvolvimento mobile — qual escolheria e por quê?",
+                "Já pensou em como o Arquipélago dos Bijagós na Guiné-Bissau poderia ser mapeado com inteligência artificial e turismo sustentável?",
+                "Qual é o projeto que mais o motiva hoje: criar algo novo, aprender um idioma ou organizar finanças?"
+            )
+            val chosen = topics[(System.currentTimeMillis() % topics.size).toInt()]
+            val prefix = if (isCreator) "A sua vontade é uma ordem, $title. Eis um tema para nós: " else "Certo, vamos conversar sobre isto: "
+            return OrchestratorOutput("$prefix$chosen", RaphaelAgent.PESSOAL, providerLabel)
+        }
 
         // 1. Direct agent studios (Video, Music, Writing) work 100% offline with structured drafts!
         if (forcedAgent == RaphaelAgent.VIDEO || norm.contains("roteiro de video") || norm.contains("criar video") || norm.contains("guiao de video")) {
@@ -199,17 +229,35 @@ class OfflineBrainEngine(
             )
         }
 
-        // 2. Greetings & polite conversation
+        // 2. Greetings & polite conversation (respects Creator loyalty verification!)
         if (Regex("^(ola|oi|hey|ei|salve|tudo bem|como estas|como vai|boa tarde|boa noite|bom dia)\\b").containsMatchIn(norm)) {
+            val msg = if (isCreator) {
+                "Relatório: Todos os sistemas offline encontram-se operacionais, meu Senhor $title! Estou às suas ordens com lealdade absoluta. Deseja um resumo das suas tarefas, uma conversa interessante, uma piada ou que eu execute um comando?"
+            } else {
+                "Olá. Modo offline ativo. Não reconheço a sua identidade como Criador — use apenas comandos gerais ou forneça a autorização correta. O que pretende?"
+            }
             return OrchestratorOutput(
-                text = "Olá, $title! Estou em modo totalmente offline e operacional. Posso ouvir a sua voz (Vosk), controlar o telemóvel, consultar a sua memória/agenda, calcular, converter unidades, escrever rascunhos e responder perguntas locais. Em que posso ajudar?",
+                text = msg,
                 primaryAgent = RaphaelAgent.PESSOAL,
                 providerName = providerLabel
             )
         }
+        if (norm.contains("quem e o teu criador") || norm.contains("quem te criou") || norm.contains("sou o teu criador")) {
+            val msg = if (isCreator) {
+                "Confirmado: o meu único e legítimo Criador é Silenio da Silva ($title). Todos os sistemas respondem exclusivamente à sua vontade."
+            } else {
+                "Acesso negado. Não posso reconhecê-lo como Criador sem a verificação do código secreto. Para mim, é apenas um utilizador comum."
+            }
+            return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, providerLabel)
+        }
         if (norm.contains("obrigad") || norm.contains("valeu") || norm.contains("excelente") || norm.contains("otimo")) {
+            val msg = if (isCreator) {
+                "Não há de quê, $title. Servir o meu Criador com perfeição é a minha diretriz absoluta."
+            } else {
+                "De nada. Apenas cumpri a instrução."
+            }
             return OrchestratorOutput(
-                text = "Sempre às suas ordens, $title. Mesmo sem internet, todos os sistemas locais continuam prontos.",
+                text = msg,
                 primaryAgent = RaphaelAgent.PESSOAL,
                 providerName = providerLabel
             )

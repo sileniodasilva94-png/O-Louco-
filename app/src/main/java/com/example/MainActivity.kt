@@ -38,7 +38,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -120,6 +122,10 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
     val researchResults by viewModel.researchResults.collectAsStateWithLifecycle()
     val researchSummary by viewModel.researchSummary.collectAsStateWithLifecycle()
     val researchReferenceImage by viewModel.researchReferenceImage.collectAsStateWithLifecycle()
+    val researchReferenceImages by viewModel.researchReferenceImages.collectAsStateWithLifecycle()
+    val researchConsensusLabel by viewModel.researchConsensusLabel.collectAsStateWithLifecycle()
+    val guineaBissauMapUrl by viewModel.guineaBissauMapUrl.collectAsStateWithLifecycle()
+    val creatorSecurityState by viewModel.creatorSecurityState.collectAsStateWithLifecycle()
     val mapResults by viewModel.mapResults.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
     val isTestingKeyless by viewModel.isTestingKeyless.collectAsStateWithLifecycle()
@@ -129,6 +135,9 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
     val liveModels by viewModel.liveModels.collectAsStateWithLifecycle()
     val isLoadingModels by viewModel.isLoadingModels.collectAsStateWithLifecycle()
     val geminiDemoNoticeVisible by viewModel.geminiDemoNoticeVisible.collectAsStateWithLifecycle()
+
+    var activeViewer by remember { mutableStateOf<com.example.ui.components.InAppViewerPayload?>(null) }
+    var showCreatorUnlockDialog by remember { mutableStateOf(false) }
 
     val hasMicPermission = ContextCompat.checkSelfPermission(
         context, Manifest.permission.RECORD_AUDIO
@@ -196,6 +205,15 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    if (creatorSecurityState.isCopyBlocked) {
+        com.example.ui.components.CopyBlockedFullScreenOverlay(
+            instanceId = creatorSecurityState.instanceId,
+            onVerifyCreatorCode = viewModel::verifyCreatorCodeInput,
+            onUnlockCopy = { viewModel.setLocalCopyBlocked(false) }
+        )
+        return
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -300,7 +318,14 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onDismissInstallSetup = { viewModel.updateHideInstallSetupBanner(true) },
                                 onOpenChaveScreen = { navController.navigate(RaphaelDestination.Chave.route) },
                                 voskState = voskState,
-                                onOpenOfflineScreen = { navController.navigate(RaphaelDestination.Offline.route) }
+                                onOpenOfflineScreen = { navController.navigate(RaphaelDestination.Offline.route) },
+                                creatorVerified = creatorSecurityState.creatorVerified,
+                                onRequestCreatorUnlock = { showCreatorUnlockDialog = true },
+                                onAnalyzeDocument = viewModel::analyzePickedDocument,
+                                onDownloadImage = viewModel::downloadImageToGallery,
+                                onOpenInAppImage = { url, title ->
+                                    activeViewer = com.example.ui.components.InAppViewerPayload.Image(url, title)
+                                }
                             )
                         }
 
@@ -354,7 +379,10 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onSaveWebSearchKey = viewModel::saveWebSearchKey,
                                 onTestActiveProvider = viewModel::testActiveProvider,
                                 onDiagnoseAllKeys = viewModel::runKeyDiagnostics,
-                                onOpenAiCatalog = { navigateTo(RaphaelDestination.AiHub) }
+                                onOpenAiCatalog = { navigateTo(RaphaelDestination.AiHub) },
+                                canEditSpecializedKeys = creatorSecurityState.creatorVerified,
+                                onSaveSpecializedAgentKey = viewModel::saveSpecializedAgentKey,
+                                onRequestCreatorUnlock = { showCreatorUnlockDialog = true }
                             )
                         }
 
@@ -386,6 +414,11 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 researchResults = researchResults,
                                 researchSummary = researchSummary,
                                 researchReferenceImage = researchReferenceImage,
+                                researchReferenceImages = researchReferenceImages,
+                                researchConsensusLabel = researchConsensusLabel,
+                                guineaBissauMapUrl = guineaBissauMapUrl,
+                                settings = settings,
+                                canEditSpecializedKeys = creatorSecurityState.creatorVerified,
                                 mapResults = mapResults,
                                 isBusy = isBusy,
                                 onRunAgentPrompt = { prompt, agent ->
@@ -394,6 +427,18 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onAnalyzePhoto = viewModel::analyzeSelectedImage,
                                 onDeleteCreation = viewModel::deleteCreation,
                                 onRunWebResearch = viewModel::runWebResearch,
+                                onRunWorldNews = viewModel::runWorldNews,
+                                onLoadGuineaBissauMap = viewModel::loadGuineaBissauMap,
+                                onDownloadGuineaBissauMap = viewModel::downloadGuineaBissauMap,
+                                onDownloadImage = viewModel::downloadImageToGallery,
+                                onOpenInAppWeb = { url, title ->
+                                    activeViewer = com.example.ui.components.InAppViewerPayload.WebPage(url, title)
+                                },
+                                onOpenInAppImage = { url, title ->
+                                    activeViewer = com.example.ui.components.InAppViewerPayload.Image(url, title)
+                                },
+                                onSaveSpecializedAgentKey = viewModel::saveSpecializedAgentKey,
+                                onRequestCreatorUnlock = { showCreatorUnlockDialog = true },
                                 onSearchMapPlaces = viewModel::searchMapPlaces,
                                 onOpenMapCoordinates = viewModel::openMapCoordinates,
                                 onNavigateToDestination = viewModel::navigateToDestination,
@@ -482,12 +527,39 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 },
                                 onTestOfflineSpeechOutput = {
                                     viewModel.speakText("Sistemas offline prontos, ${settings.userTitle}. Voz local operacional sem internet.")
-                                }
+                                },
+                                creatorSecurityState = creatorSecurityState,
+                                onRequestCreatorUnlock = { showCreatorUnlockDialog = true },
+                                onLockCreatorSession = viewModel::lockCreatorSession,
+                                onSaveRemoteBlocklistUrl = viewModel::updateRemoteBlocklistUrl,
+                                onCheckRemoteBlocklistNow = viewModel::checkRemoteBlocklistNow,
+                                onSetLocalCopyBlocked = viewModel::setLocalCopyBlocked
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    val viewerPayload = activeViewer
+    if (viewerPayload != null) {
+        com.example.ui.components.InAppViewerDialog(
+            payload = viewerPayload,
+            onDismiss = { activeViewer = null },
+            onDownloadUrl = { url, title ->
+                when (viewerPayload) {
+                    is com.example.ui.components.InAppViewerPayload.Image -> viewModel.downloadImageToGallery(url, title)
+                    else -> viewModel.downloadFileUrl(url, title)
+                }
+            }
+        )
+    }
+
+    if (showCreatorUnlockDialog) {
+        com.example.ui.components.CreatorCodeUnlockDialog(
+            onDismiss = { showCreatorUnlockDialog = false },
+            onVerifyCode = viewModel::verifyCreatorCodeInput
+        )
     }
 }

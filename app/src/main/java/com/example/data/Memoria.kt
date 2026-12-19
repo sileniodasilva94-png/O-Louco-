@@ -12,6 +12,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "long_term_memories")
@@ -33,6 +35,7 @@ data class ChatMessageEntity(
     val agentTag: String = "CÉREBRO CENTRAL",
     val providerTag: String = "LOCAL",
     val imageUrl: String? = null,
+    val imageUrlsCsv: String = "",
     val mediaStatus: String = "NONE", // "NONE", "REAL_IMAGE", "PROCESSING", "SCRIPT_ONLY", "DEMO_NOTICE"
     val timestamp: Long = System.currentTimeMillis()
 )
@@ -160,7 +163,7 @@ interface MemoryDao {
         TaskEntity::class,
         CreationItemEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class RaphaelDatabase : RoomDatabase() {
@@ -170,13 +173,20 @@ abstract class RaphaelDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: RaphaelDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chat_messages ADD COLUMN imageUrlsCsv TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): RaphaelDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     RaphaelDatabase::class.java,
                     "raphael_1988004.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2)
+                    .build().also { INSTANCE = it }
             }
         }
     }
@@ -225,8 +235,10 @@ class MemoryRepository(private val dao: MemoryDao) {
         agentTag: String = "CÉREBRO CENTRAL",
         providerTag: String = "LOCAL",
         imageUrl: String? = null,
-        mediaStatus: String = "NONE"
+        mediaStatus: String = "NONE",
+        imageUrls: List<String> = emptyList()
     ): Long {
+        val csv = imageUrls.filter { it.isNotBlank() }.distinct().take(4).joinToString("||")
         return dao.insertChatMessage(
             ChatMessageEntity(
                 role = role,
@@ -234,6 +246,7 @@ class MemoryRepository(private val dao: MemoryDao) {
                 agentTag = agentTag,
                 providerTag = providerTag,
                 imageUrl = imageUrl,
+                imageUrlsCsv = csv,
                 mediaStatus = mediaStatus
             )
         )

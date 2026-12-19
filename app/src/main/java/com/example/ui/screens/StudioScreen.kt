@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.Map
@@ -106,12 +107,25 @@ fun StudioScreen(
     researchResults: List<ResearchSource>,
     researchSummary: String,
     researchReferenceImage: String? = null,
+    researchReferenceImages: List<String> = emptyList(),
+    researchConsensusLabel: String = "",
+    guineaBissauMapUrl: String? = null,
+    settings: com.example.config.RaphaelSettings = com.example.config.RaphaelSettings(),
+    canEditSpecializedKeys: Boolean = true,
     mapResults: List<MapPlaceResult>,
     isBusy: Boolean,
     onRunAgentPrompt: (String, RaphaelAgent) -> Unit,
     onAnalyzePhoto: (Uri, String) -> Unit,
     onDeleteCreation: (CreationItemEntity) -> Unit,
     onRunWebResearch: (String) -> Unit,
+    onRunWorldNews: (String) -> Unit = {},
+    onLoadGuineaBissauMap: () -> Unit = {},
+    onDownloadGuineaBissauMap: () -> Unit = {},
+    onDownloadImage: (String, String) -> Unit = { _, _ -> },
+    onOpenInAppWeb: (String, String) -> Unit = { _, _ -> },
+    onOpenInAppImage: (String, String) -> Unit = { _, _ -> },
+    onSaveSpecializedAgentKey: (String, String) -> Unit = { _, _ -> },
+    onRequestCreatorUnlock: () -> Unit = {},
     onSearchMapPlaces: (String) -> Unit,
     onOpenMapCoordinates: (Double, Double, String) -> Unit,
     onNavigateToDestination: (String) -> Unit,
@@ -253,20 +267,34 @@ fun StudioScreen(
                 results = researchResults,
                 summary = researchSummary,
                 referenceImageUrl = researchReferenceImage,
+                referenceImages = researchReferenceImages,
+                consensusLabel = researchConsensusLabel,
                 isBusy = isBusy,
-                onSearch = onRunWebResearch
+                onSearch = onRunWebResearch,
+                onWorldNews = onRunWorldNews,
+                onDownloadImage = onDownloadImage,
+                onOpenInAppWeb = onOpenInAppWeb,
+                onOpenInAppImage = onOpenInAppImage
             )
 
             StudioSection.MAPAS -> MapsSubView(
                 results = mapResults,
+                guineaBissauMapUrl = guineaBissauMapUrl,
                 isBusy = isBusy,
                 onSearchPlaces = onSearchMapPlaces,
                 onOpenCoordinates = onOpenMapCoordinates,
-                onNavigateTo = onNavigateToDestination
+                onNavigateTo = onNavigateToDestination,
+                onLoadGuineaBissauMap = onLoadGuineaBissauMap,
+                onDownloadGuineaBissauMap = onDownloadGuineaBissauMap,
+                onOpenInAppImage = onOpenInAppImage
             )
 
             StudioSection.AGENTES -> AgentsSubView(
+                settings = settings,
+                canEditKeys = canEditSpecializedKeys,
                 isBusy = isBusy,
+                onSaveAgentKey = onSaveSpecializedAgentKey,
+                onRequestUnlock = onRequestCreatorUnlock,
                 onRunAgentPrompt = { prompt, agent ->
                     onRunAgentPrompt(prompt, agent)
                     onJumpToChat()
@@ -300,7 +328,11 @@ fun StudioScreen(
 
 @Composable
 private fun AgentsSubView(
+    settings: com.example.config.RaphaelSettings,
+    canEditKeys: Boolean,
     isBusy: Boolean,
+    onSaveAgentKey: (String, String) -> Unit,
+    onRequestUnlock: () -> Unit,
     onRunAgentPrompt: (String, RaphaelAgent) -> Unit
 ) {
     var selectedAgent by remember { mutableStateOf(RaphaelAgent.PESSOAL) }
@@ -311,6 +343,14 @@ private fun AgentsSubView(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item {
+            com.example.ui.components.SpecializedAgentsSection(
+                settings = settings,
+                canEditKeys = canEditKeys,
+                onSaveAgentKey = onSaveAgentKey,
+                onRequestUnlock = onRequestUnlock
+            )
+        }
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
@@ -399,11 +439,20 @@ private fun ResearchSubView(
     results: List<ResearchSource>,
     summary: String,
     referenceImageUrl: String? = null,
+    referenceImages: List<String> = emptyList(),
+    consensusLabel: String = "",
     isBusy: Boolean,
-    onSearch: (String) -> Unit
+    onSearch: (String) -> Unit,
+    onWorldNews: (String) -> Unit = {},
+    onDownloadImage: (String, String) -> Unit = { _, _ -> },
+    onOpenInAppWeb: (String, String) -> Unit = { _, _ -> },
+    onOpenInAppImage: (String, String) -> Unit = { _, _ -> }
 ) {
     var query by remember { mutableStateOf("") }
-    val context = LocalContext.current
+    val allImages = remember(referenceImages, referenceImageUrl) {
+        val list = referenceImages.filter { it.isNotBlank() }.distinct().take(4)
+        if (list.isNotEmpty()) list else listOfNotNull(referenceImageUrl?.takeIf { it.isNotBlank() })
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -411,72 +460,124 @@ private fun ResearchSubView(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("Investigar assunto online...") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("research_query_input")
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = { onSearch(query) },
-                    enabled = query.isNotBlank() && !isBusy,
-                    modifier = Modifier.height(54.dp)
-                ) {
-                    if (isBusy) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = AbyssalVoid)
-                    } else {
-                        Icon(Icons.Default.Search, contentDescription = "Pesquisar")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Pesquisa livre (lê sites reais no app)...") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("research_query_input")
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onSearch(query) },
+                        enabled = query.isNotBlank() && !isBusy,
+                        modifier = Modifier.height(54.dp)
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = AbyssalVoid)
+                        } else {
+                            Icon(Icons.Default.Search, contentDescription = "Pesquisar")
+                        }
+                    }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        OutlinedButton(onClick = { onWorldNews("") }, enabled = !isBusy) {
+                            Text("Notícias do Mundo")
+                        }
+                    }
+                    item {
+                        OutlinedButton(onClick = { onWorldNews("guerra geopolitica") }, enabled = !isBusy) {
+                            Text("Guerras & Mundo")
+                        }
+                    }
+                    item {
+                        OutlinedButton(onClick = { onWorldNews("tecnologia inteligencia artificial") }, enabled = !isBusy) {
+                            Text("Tecnologia & IA")
+                        }
+                    }
+                    item {
+                        OutlinedButton(onClick = { onWorldNews("Guiné-Bissau África") }, enabled = !isBusy) {
+                            Text("Guiné-Bissau")
+                        }
                     }
                 }
             }
         }
 
-        if (summary.isNotBlank() || !referenceImageUrl.isNullOrBlank()) {
+        if (summary.isNotBlank() || allImages.isNotEmpty()) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "SÍNTESE & IMAGEM DE REFERÊNCIA",
+                            text = "SÍNTESE COMPLETA (${allImages.size} IMAGEM(NS) REAIS)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        if (!referenceImageUrl.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            SubcomposeAsyncImage(
-                                model = referenceImageUrl,
-                                contentDescription = "Imagem de referência da pesquisa",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(190.dp)
-                                    .clip(RoundedCornerShape(12.dp)),
-                                loading = {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize().background(DeepSpaceSurface),
-                                        contentAlignment = Alignment.Center
-                                    ) { CircularProgressIndicator() }
-                                },
-                                error = {
-                                    Text(
-                                        text = "Não foi possível carregar a imagem de referência.",
-                                        color = HoloAmber,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
+                        if (consensusLabel.isNotBlank()) {
+                            Text(
+                                text = "Probabilidade / Consenso: $consensusLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = HoloEmerald
                             )
                         }
+                        if (allImages.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                allImages.chunked(2).forEach { pair ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        pair.forEachIndexed { idx, imgUrl ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(118.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(DeepSpaceSurface)
+                                            ) {
+                                                SubcomposeAsyncImage(
+                                                    model = imgUrl,
+                                                    contentDescription = "Imagem real de referência",
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .padding(4.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    IconButton(
+                                                        onClick = { onOpenInAppImage(imgUrl, "Referência #${idx + 1}") },
+                                                        modifier = Modifier.background(AbyssalVoid.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                                                    ) {
+                                                        Icon(Icons.Default.ImageSearch, "Ver imagem", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                                    }
+                                                    IconButton(
+                                                        onClick = { onDownloadImage(imgUrl, "Ref_Pesquisa_${idx + 1}") },
+                                                        modifier = Modifier.background(AbyssalVoid.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                                                    ) {
+                                                        Icon(Icons.Default.Download, "Baixar imagem", tint = HoloEmerald, modifier = Modifier.size(16.dp))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
                         if (summary.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(text = summary, style = MaterialTheme.typography.bodyLarge)
+                            Text(text = summary, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -487,7 +588,7 @@ private fun ResearchSubView(
             item {
                 EmptyHoloPlaceholder(
                     icon = Icons.Default.Public,
-                    message = "Introduza um tema para consultar fontes online reais (Wikipedia & DuckDuckGo) com imagem de referência automática."
+                    message = "Pesquise qualquer assunto ou toque em 'Notícias do Mundo'. O RAPHAEL lê os sites, calcula consenso e traz até 4 imagens reais."
                 )
             }
         } else {
@@ -497,39 +598,19 @@ private fun ResearchSubView(
                     border = BorderStroke(1.dp, HoloPanelBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (!src.imageUrl.isNullOrBlank()) {
-                            SubcomposeAsyncImage(
-                                model = src.imageUrl,
-                                contentDescription = "Miniatura de ${src.title}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(10.dp)),
-                                loading = {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize().background(DeepSpaceSurface),
-                                        contentAlignment = Alignment.Center
-                                    ) { CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp) }
-                                },
-                                error = {}
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(text = src.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                        if (src.snippet.isNotBlank()) {
+                            Text(text = src.snippet, style = MaterialTheme.typography.bodySmall)
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(text = src.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(text = src.snippet, style = MaterialTheme.typography.bodyMedium)
-                        }
-                        IconButton(onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(src.url)))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { onOpenInAppWeb(src.url, src.title) }
+                            ) {
+                                Icon(Icons.Default.Public, null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Ler no App")
                             }
-                        }) {
-                            Icon(Icons.Default.OpenInNew, contentDescription = "Abrir fonte no navegador")
                         }
                     }
                 }
@@ -541,10 +622,14 @@ private fun ResearchSubView(
 @Composable
 private fun MapsSubView(
     results: List<MapPlaceResult>,
+    guineaBissauMapUrl: String? = null,
     isBusy: Boolean,
     onSearchPlaces: (String) -> Unit,
     onOpenCoordinates: (Double, Double, String) -> Unit,
-    onNavigateTo: (String) -> Unit
+    onNavigateTo: (String) -> Unit,
+    onLoadGuineaBissauMap: () -> Unit = {},
+    onDownloadGuineaBissauMap: () -> Unit = {},
+    onOpenInAppImage: (String, String) -> Unit = { _, _ -> }
 ) {
     var query by remember { mutableStateOf("") }
 
@@ -553,6 +638,71 @@ private fun MapsSubView(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        // Real Downloadable Guiné-Bissau Map Card
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
+                border = BorderStroke(1.dp, HoloEmerald.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "MAPA OFICIAL DA GUINÉ-BISSAU (BAIXAR PNG)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = HoloEmerald
+                    )
+                    if (!guineaBissauMapUrl.isNullOrBlank()) {
+                        SubcomposeAsyncImage(
+                            model = guineaBissauMapUrl,
+                            contentDescription = "Mapa da Guiné-Bissau",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(210.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(DeepSpaceSurface)
+                        )
+                    } else {
+                        Text(
+                            text = "Toque em 'Carregar Mapa' para ver ou 'Baixar Mapa' para guardar diretamente na Galeria (Pictures/RaphaelAI).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                if (!guineaBissauMapUrl.isNullOrBlank()) {
+                                    onOpenInAppImage(guineaBissauMapUrl, "Mapa da Guiné-Bissau")
+                                } else {
+                                    onLoadGuineaBissauMap()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (guineaBissauMapUrl.isNullOrBlank()) "Carregar Mapa" else "Ampliar Mapa")
+                        }
+                        Button(
+                            onClick = onDownloadGuineaBissauMap,
+                            enabled = !isBusy,
+                            modifier = Modifier.weight(1f).testTag("download_gb_map_btn")
+                        ) {
+                            Text("Baixar Mapa")
+                        }
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Bissau", "Bafatá", "Gabú", "Cacheu", "Bolama").forEach { city ->
+                            item {
+                                OutlinedButton(onClick = { onSearchPlaces("$city Guiné-Bissau") }) {
+                                    Text(city)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(

@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -126,7 +127,13 @@ fun SistemaScreen(
     onDeleteVoskModel: (String) -> Unit = {},
     onSelectVoskModel: (String) -> Unit = {},
     onTestOfflineVoiceCapture: () -> Unit = {},
-    onTestOfflineSpeechOutput: () -> Unit = {}
+    onTestOfflineSpeechOutput: () -> Unit = {},
+    creatorSecurityState: com.example.security.CreatorSecurityState = com.example.security.CreatorSecurityState(),
+    onRequestCreatorUnlock: () -> Unit = {},
+    onLockCreatorSession: () -> Unit = {},
+    onSaveRemoteBlocklistUrl: (String) -> Unit = {},
+    onCheckRemoteBlocklistNow: () -> Unit = {},
+    onSetLocalCopyBlocked: (Boolean) -> Unit = {}
 ) {
     var section by remember { mutableStateOf(SistemaSection.MEMORIA) }
 
@@ -204,21 +211,34 @@ fun SistemaScreen(
                 onExecute = onExecuteDeviceAction
             )
 
-            SistemaSection.CONFIGURACOES -> SettingsSubView(
-                settings = settings,
-                onUpdateUserTitle = onUpdateUserTitle,
-                onUpdateLanguage = onUpdateLanguage,
-                onUpdateProvider = onUpdateProvider,
-                onUpdatePollinations = onUpdatePollinations,
-                onUpdateThirdParty = onUpdateThirdParty,
-                onUpdateVoiceTuning = onUpdateVoiceTuning,
-                onUpdateRoboticVoice = onUpdateRoboticVoice,
-                onTestRoboticVoice = onTestRoboticVoice,
-                onUpdateVoiceCaptureMode = onUpdateVoiceCaptureMode,
-                onUpdatePalette = onUpdatePalette,
-                onUpdateConfirmSensitive = onUpdateConfirmSensitive,
-                onUpdateShowInstallBanner = onUpdateShowInstallBanner
-            )
+            SistemaSection.CONFIGURACOES -> Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    com.example.ui.components.CreatorControlPanelCard(
+                        settings = settings,
+                        securityState = creatorSecurityState,
+                        onRequestUnlock = onRequestCreatorUnlock,
+                        onLockSession = onLockCreatorSession,
+                        onSaveRemoteUrl = onSaveRemoteBlocklistUrl,
+                        onCheckRemoteNow = onCheckRemoteBlocklistNow,
+                        onSetLocalBlocked = onSetLocalCopyBlocked
+                    )
+                }
+                SettingsSubView(
+                    settings = settings,
+                    onUpdateUserTitle = onUpdateUserTitle,
+                    onUpdateLanguage = onUpdateLanguage,
+                    onUpdateProvider = onUpdateProvider,
+                    onUpdatePollinations = onUpdatePollinations,
+                    onUpdateThirdParty = onUpdateThirdParty,
+                    onUpdateVoiceTuning = onUpdateVoiceTuning,
+                    onUpdateRoboticVoice = onUpdateRoboticVoice,
+                    onTestRoboticVoice = onTestRoboticVoice,
+                    onUpdateVoiceCaptureMode = onUpdateVoiceCaptureMode,
+                    onUpdatePalette = onUpdatePalette,
+                    onUpdateConfirmSensitive = onUpdateConfirmSensitive,
+                    onUpdateShowInstallBanner = onUpdateShowInstallBanner
+                )
+            }
         }
     }
 }

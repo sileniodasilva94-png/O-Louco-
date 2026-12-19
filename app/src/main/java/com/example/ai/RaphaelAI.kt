@@ -10,6 +10,8 @@ import com.example.core.PendingSensitiveAction
 import com.example.core.SecretaryManager
 import com.example.core.SensitiveActionType
 import com.example.data.MemoryRepository
+import com.example.security.CreatorSecurityManager
+import com.example.system.RaphaelControleAndroid
 import com.example.system.RaphaelToolbox
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -61,12 +63,64 @@ class RaphaelAI(
         }
 
         val settings = config.currentSettings()
+
+        // 0. Creator secret code check (works online AND offline, never echoes raw code in chat history)
+        val isCodeInput = CreatorSecurityManager.containsCreatorCode(trimmed, settings.creatorCodeHash)
+        if (isCodeInput) {
+            val isExactCodeOnly = trimmed.replace(Regex("[^0-9]"), "").length in 6..10
+            CreatorSecurityManager.markVerified()
+            if (isExactCodeOnly) {
+                memoryRepository.addChatMessage(
+                    role = "USER",
+                    content = "[Código do Criador verificado]",
+                    agentTag = "SEGURANÇA",
+                    providerTag = "VERIFICADO"
+                )
+                val loyaltyMsg = "Confirmado. Aviso: Reconhecimento concluído com sucesso.\n\n" +
+                    "Bem-vindo de volta, meu Senhor ${settings.userTitle}. Silenio da Silva — único Criador legítimo.\n\n" +
+                    "Todos os subsistemas, agentes especializados, painel de chaves e controlo de cópias transferidas encontram-se desbloqueados sob a sua vontade absoluta. Em que posso servi-lo hoje, Mestre?"
+                memoryRepository.addChatMessage(
+                    role = "RAPHAEL",
+                    content = loyaltyMsg,
+                    agentTag = "CRIADOR VERIFICADO",
+                    providerTag = "LEALDADE ABSOLUTA"
+                )
+                return OrchestratorOutput(
+                    text = loyaltyMsg,
+                    primaryAgent = RaphaelAgent.PESSOAL,
+                    providerName = "LEALDADE ABSOLUTA"
+                )
+            }
+        }
+
         memoryRepository.addChatMessage(
             role = "USER",
             content = trimmed,
             agentTag = "UTILIZADOR",
             providerTag = "VOZ/TEXTO"
         )
+
+        // 0.5 Direct Play Store / VidMate / Smart Play download & launch intents
+        val lowerCmd = trimmed.lowercase()
+        val androidCtrl = deviceController as? RaphaelControleAndroid
+        if (androidCtrl != null) {
+            if (lowerCmd.contains("play store") || lowerCmd.contains("playstore") || lowerCmd.contains("baixar app")) {
+                val query = trimmed.replace(Regex("(?i)(abrir|abre|procura|procurar|busca|buscar|baixa|baixar|instala|instalar|na|no|o|a|app|play\\s*store|playstore)"), " ").trim()
+                val res = androidCtrl.openPlayStoreSearch(query)
+                memoryRepository.addChatMessage("RAPHAEL", res.message, "CONTROLO ANDROID", "LOCAL")
+                return OrchestratorOutput(res.message, RaphaelAgent.PESSOAL, "LOCAL")
+            }
+            if (lowerCmd.contains("vidmate") || lowerCmd.contains("vid mate")) {
+                val res = androidCtrl.openVidMate()
+                memoryRepository.addChatMessage("RAPHAEL", res.message, "CONTROLO ANDROID", "LOCAL")
+                return OrchestratorOutput(res.message, RaphaelAgent.PESSOAL, "LOCAL")
+            }
+            if (lowerCmd.contains("smart play") || lowerCmd.contains("smartplay")) {
+                val res = androidCtrl.openSmartPlay()
+                memoryRepository.addChatMessage("RAPHAEL", res.message, "CONTROLO ANDROID", "LOCAL")
+                return OrchestratorOutput(res.message, RaphaelAgent.PESSOAL, "LOCAL")
+            }
+        }
 
         // Automatically learn preferences/facts from user conversation
         RaphaelToolbox.extractLearnableFact(trimmed)?.let { (cat, encoded) ->
@@ -156,7 +210,8 @@ class RaphaelAI(
             agentTag = executedOutput.primaryAgent.title.uppercase(),
             providerTag = executedOutput.providerName,
             imageUrl = executedOutput.imageUrl,
-            mediaStatus = executedOutput.mediaStatus
+            mediaStatus = executedOutput.mediaStatus,
+            imageUrls = executedOutput.imageUrls
         )
         return executedOutput
     }

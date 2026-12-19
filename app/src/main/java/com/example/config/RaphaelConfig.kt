@@ -76,6 +76,12 @@ data class RaphaelSettings(
     val huggingFaceApiKey: String = "",
     val huggingFaceModel: String = CurrentModelDefaults.HUGGINGFACE,
     val webSearchApiKey: String = "",
+    val braveSearchApiKey: String = "",
+    val tavilySearchApiKey: String = "",
+    val sunoApiKey: String = "",
+    val udioApiKey: String = "",
+    val klingApiKey: String = "",
+    val runwayApiKey: String = "",
     val pollinationsApiKey: String = "",
     val pollinationsTextModel: String = "openai",
     val pollinationsImageModel: String = "flux",
@@ -105,7 +111,13 @@ data class RaphaelSettings(
     val voiceCaptureMode: VoiceCaptureMode = VoiceCaptureMode.VOSK_OFFLINE,
     val offlineAiMode: Boolean = false,
     val voskModelId: String = "pt",
-    val hideInstallSetupBanner: Boolean = false
+    val hideInstallSetupBanner: Boolean = false,
+    // Creator security & transferred copy control (SHA-256 hash stored, never plain code)
+    val creatorCodeHash: String = "e024f99d9833acdc1c813685e1853b5792425800089b2ed267e8d56941bc999e",
+    val instanceId: String = "",
+    val remoteBlocklistUrl: String = "",
+    val isCopyBlocked: Boolean = false,
+    val creatorLockEnabled: Boolean = true
 )
 
 class RaphaelConfig(private val context: Context) {
@@ -134,6 +146,12 @@ class RaphaelConfig(private val context: Context) {
         val HUGGINGFACE_API_KEY = stringPreferencesKey("huggingface_api_key")
         val HUGGINGFACE_MODEL = stringPreferencesKey("huggingface_model")
         val WEB_SEARCH_API_KEY = stringPreferencesKey("web_search_api_key")
+        val BRAVE_SEARCH_API_KEY = stringPreferencesKey("brave_search_api_key")
+        val TAVILY_SEARCH_API_KEY = stringPreferencesKey("tavily_search_api_key")
+        val SUNO_API_KEY = stringPreferencesKey("suno_api_key")
+        val UDIO_API_KEY = stringPreferencesKey("udio_api_key")
+        val KLING_API_KEY = stringPreferencesKey("kling_api_key")
+        val RUNWAY_API_KEY = stringPreferencesKey("runway_api_key")
         val POLLINATIONS_KEY = stringPreferencesKey("pollinations_api_key")
         val POLLINATIONS_TEXT_MODEL = stringPreferencesKey("pollinations_text_model")
         val POLLINATIONS_IMAGE_MODEL = stringPreferencesKey("pollinations_image_model")
@@ -163,6 +181,11 @@ class RaphaelConfig(private val context: Context) {
         val OFFLINE_AI_MODE = booleanPreferencesKey("offline_ai_mode")
         val VOSK_MODEL_ID = stringPreferencesKey("vosk_model_id")
         val HIDE_INSTALL_SETUP_BANNER = booleanPreferencesKey("hide_install_setup_banner")
+        val CREATOR_CODE_HASH = stringPreferencesKey("creator_code_hash")
+        val INSTANCE_ID = stringPreferencesKey("raphael_instance_id")
+        val REMOTE_BLOCKLIST_URL = stringPreferencesKey("remote_blocklist_url")
+        val IS_COPY_BLOCKED = booleanPreferencesKey("is_copy_blocked")
+        val CREATOR_LOCK_ENABLED = booleanPreferencesKey("creator_lock_enabled")
     }
 
     private fun parseSettings(prefs: Preferences): RaphaelSettings {
@@ -197,6 +220,12 @@ class RaphaelConfig(private val context: Context) {
             huggingFaceApiKey = sanitizeApiKey(prefs[Keys.HUGGINGFACE_API_KEY] ?: ""),
             huggingFaceModel = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.HUGGINGFACE, prefs[Keys.HUGGINGFACE_MODEL] ?: ""),
             webSearchApiKey = sanitizeApiKey(prefs[Keys.WEB_SEARCH_API_KEY] ?: ""),
+            braveSearchApiKey = sanitizeApiKey(prefs[Keys.BRAVE_SEARCH_API_KEY] ?: ""),
+            tavilySearchApiKey = sanitizeApiKey(prefs[Keys.TAVILY_SEARCH_API_KEY] ?: ""),
+            sunoApiKey = sanitizeApiKey(prefs[Keys.SUNO_API_KEY] ?: ""),
+            udioApiKey = sanitizeApiKey(prefs[Keys.UDIO_API_KEY] ?: ""),
+            klingApiKey = sanitizeApiKey(prefs[Keys.KLING_API_KEY] ?: ""),
+            runwayApiKey = sanitizeApiKey(prefs[Keys.RUNWAY_API_KEY] ?: ""),
             pollinationsApiKey = prefs[Keys.POLLINATIONS_KEY] ?: "",
             pollinationsTextModel = prefs[Keys.POLLINATIONS_TEXT_MODEL] ?: "openai",
             pollinationsImageModel = prefs[Keys.POLLINATIONS_IMAGE_MODEL] ?: "flux",
@@ -227,7 +256,13 @@ class RaphaelConfig(private val context: Context) {
                 .getOrDefault(VoiceCaptureMode.VOSK_OFFLINE),
             offlineAiMode = prefs[Keys.OFFLINE_AI_MODE] ?: false,
             voskModelId = prefs[Keys.VOSK_MODEL_ID] ?: "pt",
-            hideInstallSetupBanner = prefs[Keys.HIDE_INSTALL_SETUP_BANNER] ?: false
+            hideInstallSetupBanner = prefs[Keys.HIDE_INSTALL_SETUP_BANNER] ?: false,
+            creatorCodeHash = prefs[Keys.CREATOR_CODE_HASH]
+                ?: "e024f99d9833acdc1c813685e1853b5792425800089b2ed267e8d56941bc999e",
+            instanceId = prefs[Keys.INSTANCE_ID] ?: "",
+            remoteBlocklistUrl = prefs[Keys.REMOTE_BLOCKLIST_URL] ?: "",
+            isCopyBlocked = prefs[Keys.IS_COPY_BLOCKED] ?: false,
+            creatorLockEnabled = prefs[Keys.CREATOR_LOCK_ENABLED] ?: true
         )
     }
 
@@ -262,6 +297,12 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.HUGGINGFACE_API_KEY] = sanitizeApiKey(updated.huggingFaceApiKey)
             prefs[Keys.HUGGINGFACE_MODEL] = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.HUGGINGFACE, updated.huggingFaceModel)
             prefs[Keys.WEB_SEARCH_API_KEY] = sanitizeApiKey(updated.webSearchApiKey)
+            prefs[Keys.BRAVE_SEARCH_API_KEY] = sanitizeApiKey(updated.braveSearchApiKey)
+            prefs[Keys.TAVILY_SEARCH_API_KEY] = sanitizeApiKey(updated.tavilySearchApiKey)
+            prefs[Keys.SUNO_API_KEY] = sanitizeApiKey(updated.sunoApiKey)
+            prefs[Keys.UDIO_API_KEY] = sanitizeApiKey(updated.udioApiKey)
+            prefs[Keys.KLING_API_KEY] = sanitizeApiKey(updated.klingApiKey)
+            prefs[Keys.RUNWAY_API_KEY] = sanitizeApiKey(updated.runwayApiKey)
             prefs[Keys.POLLINATIONS_KEY] = sanitizeApiKey(updated.pollinationsApiKey)
             prefs[Keys.POLLINATIONS_TEXT_MODEL] = updated.pollinationsTextModel.trim().ifBlank { "openai" }
             prefs[Keys.POLLINATIONS_IMAGE_MODEL] = updated.pollinationsImageModel.trim().ifBlank { "flux" }
@@ -291,6 +332,13 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.OFFLINE_AI_MODE] = updated.offlineAiMode
             prefs[Keys.VOSK_MODEL_ID] = updated.voskModelId.ifBlank { "pt" }
             prefs[Keys.HIDE_INSTALL_SETUP_BANNER] = updated.hideInstallSetupBanner
+            prefs[Keys.CREATOR_CODE_HASH] = updated.creatorCodeHash.ifBlank {
+                "e024f99d9833acdc1c813685e1853b5792425800089b2ed267e8d56941bc999e"
+            }
+            prefs[Keys.INSTANCE_ID] = updated.instanceId.trim()
+            prefs[Keys.REMOTE_BLOCKLIST_URL] = updated.remoteBlocklistUrl.trim()
+            prefs[Keys.IS_COPY_BLOCKED] = updated.isCopyBlocked
+            prefs[Keys.CREATOR_LOCK_ENABLED] = updated.creatorLockEnabled
         }
     }
 }

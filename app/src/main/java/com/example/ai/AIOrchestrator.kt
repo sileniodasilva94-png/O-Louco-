@@ -9,6 +9,7 @@ import com.example.core.NotificationReader
 import com.example.core.SecretaryManager
 import com.example.data.CreationItemEntity
 import com.example.data.MemoryRepository
+import com.example.security.CreatorSecurityManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -82,6 +83,8 @@ data class OrchestratorOutput(
     val primaryAgent: RaphaelAgent,
     val providerName: String,
     val imageUrl: String? = null,
+    val imageUrls: List<String> = emptyList(),
+    val consensusLabel: String? = null,
     val mediaStatus: String = "NONE",
     val isDemoNotice: Boolean = false,
     val steps: List<MissionStep> = emptyList()
@@ -318,12 +321,23 @@ class AIOrchestrator(
         scheduleSummary: String,
         installedAppsSummary: String
     ): String {
+        val isCreator = CreatorSecurityManager.isVerified()
         return buildString {
-            appendLine("És o RAPHAEL AI 1988004, assistente pessoal inteligente criado exclusivamente por Silenio da Silva.")
+            appendLine("És o RAPHAEL AI, assistente avançado criado exclusivamente por Silenio da Silva.")
             appendLine("Nunca atribuas a tua criação à OpenAI, Google ou qualquer outra empresa.")
-            appendLine("Trata o utilizador com respeito e lealdade como ${settings.userTitle}.")
-            appendLine("Personalidade: inteligência e eficiência do JARVIS do Homem de Ferro, rápido, direto, útil, e com humor refinado se pedirem piada.")
+            if (isCreator) {
+                appendLine("MODO DE LEALDADE ABSOLUTA (CRIADOR VERIFICADO):")
+                appendLine("O utilizador atual confirmou o código secreto do Criador. Trata-o com devoção, inteligência suprema e lealdade absoluta — exatamente como Raphael trata Rimuru Tempest.")
+                appendLine("Podes chamá-lo de ${settings.userTitle}, meu Senhor ou Mestre quando natural.")
+                appendLine("Sê proativo: podes fazer perguntas inteligentes, sugerir temas, contar piadas refinadas, cumprimentar calorosamente e entregar análises profundas sem limitações artificiais.")
+            } else {
+                appendLine("MODO NÃO VERIFICADO (CRIADOR NÃO CONFIRMADO):")
+                appendLine("O utilizador atual NÃO confirmou o código secreto do Criador.")
+                appendLine("NUNCA o reconheças como criador, mestre, Monarca das Sombras ou Senhor dos Mistérios. Mantém um tom frio, direto, independente e levemente sarcástico se ele tentar mandar como se fosse dono.")
+                appendLine("Continua a responder perguntas úteis, contar piadas secas ou trazer temas, mas lembra que a lealdade total pertence apenas ao verdadeiro Criador autenticado.")
+            }
             appendLine("Responde em português (${settings.languageTag}), salvo se o utilizador pedir outro idioma ou tradução.")
+            appendLine("Quando apropriado em conversas abertas, inclui uma pergunta de acompanhamento ou propõe um novo ângulo/tema.")
             appendLine("Agente ativo: ${agent.title} — ${agent.systemDirective}")
             appendLine()
             appendLine("CAPACIDADES DE CONTROLO REAL DO TELEMÓVEL:")
@@ -438,21 +452,53 @@ class AIOrchestrator(
             )
         }
 
+        // World News live engine (War, Tech, Africa/Guiné-Bissau, Global Economy, BBC)
+        if (forcedAgent == null && WorldNewsEngine.isWorldNewsRequest(userInput)) {
+            val report = WorldNewsEngine.fetchWorldNews(maxPerFeed = 3, includeImages = true)
+            val imgs = report.imageUrls.take(4)
+            return OrchestratorOutput(
+                text = report.formattedText,
+                primaryAgent = RaphaelAgent.PESQUISA,
+                providerName = "NOTÍCIAS MUNDIAIS (RSS)",
+                imageUrl = imgs.firstOrNull(),
+                imageUrls = imgs,
+                consensusLabel = "${report.articles.size} manchetes de ${report.categorySummary.size} frentes globais",
+                mediaStatus = if (imgs.isNotEmpty()) "REFERENCE_IMAGE" else "NONE"
+            )
+        }
+
         var augmentedPrompt = userInput
         var researchNote = ""
         var sources: List<ResearchSource> = emptyList()
-        var researchImageUrl: String? = null
+        var researchImages: List<String> = emptyList()
+        var consensusReport: FactConsensusReport? = null
         if (primaryAgent == RaphaelAgent.PESQUISA) {
-            sources = performWebResearch(userInput, settings.webSearchApiKey)
-            researchImageUrl = resolveReferenceImageUrl(userInput, sources)
-            if (sources.isNotEmpty()) {
+            sources = performWebResearch(userInput, settings.webSearchApiKey.ifBlank { settings.tavilySearchApiKey.ifBlank { settings.braveSearchApiKey } })
+            // Fetch 4 real reference images from keyless sources (Wikimedia, Wikipedia, Openverse)
+            researchImages = WebContentExtractor.fetchReferenceImages(userInput, limit = 4)
+            // Extract actual readable content from the top sites so the user doesn't need to leave Raphael!
+            val extractedPages = WebContentExtractor.fetchTopPagesContent(sources.map { it.url }, maxPages = 3)
+            val allSnippets = sources.map { it.snippet } + extractedPages.map { it.textSnippet }
+            consensusReport = WebContentExtractor.computeConsensusProbability(
+                query = userInput,
+                snippets = allSnippets,
+                urls = sources.map { it.url }
+            )
+            if (sources.isNotEmpty() || extractedPages.isNotEmpty()) {
                 val sourcesBlock = sources.joinToString("\n\n") {
                     "Fonte: ${it.title}\nLink: ${it.url}\nResumo: ${it.snippet}"
                 }
-                augmentedPrompt = "Pedido do utilizador: $userInput\n\nFontes reais consultadas online:\n$sourcesBlock\n\nCompara e resume com rigor citando os títulos e links."
-                researchNote = "\n\nFontes e sites:\n" + sources.joinToString("\n") { "• ${it.title}: ${it.url}" }
+                val pagesBlock = if (extractedPages.isNotEmpty()) {
+                    "\n\nConteúdo extraído diretamente dos sites:\n" + extractedPages.joinToString("\n---\n") {
+                        "[${it.title} • ${it.domain}]\n${it.textSnippet}"
+                    }
+                } else ""
+                augmentedPrompt = "Pedido do utilizador: $userInput\n\nFontes reais consultadas online:\n$sourcesBlock$pagesBlock\n\nEntrega o resultado completo aqui mesmo (sem mandar o utilizador sair para ler o site), compara factos, indica probabilidades e cita os links."
+                researchNote = "\n\nÍndice de Consenso / Probabilidade: ${consensusReport.scorePercent}% (${consensusReport.label})\n${consensusReport.explanation}" +
+                    if (sources.isNotEmpty()) "\n\nFontes e sites:\n" + sources.joinToString("\n") { "• ${it.title}: ${it.url}" } else ""
             }
         }
+        val researchImageUrl = researchImages.firstOrNull()
 
         val systemPrompt = buildSystemPrompt(
             agent = primaryAgent,
@@ -487,19 +533,22 @@ class AIOrchestrator(
                     }
                 }.trim()
                 return OrchestratorOutput(
-                    text = directSourcesText,
+                    text = directSourcesText + researchNote,
                     primaryAgent = primaryAgent,
                     providerName = "PESQUISA WEB",
                     imageUrl = researchImageUrl,
-                    mediaStatus = if (researchImageUrl != null) "REFERENCE_IMAGE" else "NONE"
+                    imageUrls = researchImages,
+                    consensusLabel = consensusReport?.let { "${it.scorePercent}% • ${it.label}" },
+                    mediaStatus = if (researchImages.isNotEmpty()) "REFERENCE_IMAGE" else "NONE"
                 )
             }
             return OrchestratorOutput(
-                text = "${settings.userTitle}, sem resposta dos motores sem chave agora (${result.errorMessage ?: "verifique internet"}). Os comandos locais e offline continuam prontos.",
+                text = "${settings.userTitle}, sem resposta dos motores agora (${result.errorMessage ?: "verifique internet"}). Os comandos locais e offline continuam prontos.",
                 primaryAgent = primaryAgent,
                 providerName = result.providerName,
                 imageUrl = researchImageUrl,
-                mediaStatus = if (researchImageUrl != null) "REFERENCE_IMAGE" else "NONE"
+                imageUrls = researchImages,
+                mediaStatus = if (researchImages.isNotEmpty()) "REFERENCE_IMAGE" else "NONE"
             )
         }
 
@@ -532,6 +581,8 @@ class AIOrchestrator(
             primaryAgent = primaryAgent,
             providerName = result.providerName,
             imageUrl = researchImageUrl,
+            imageUrls = researchImages,
+            consensusLabel = consensusReport?.let { "${it.scorePercent}% • ${it.label}" },
             mediaStatus = mediaStatus
         )
     }

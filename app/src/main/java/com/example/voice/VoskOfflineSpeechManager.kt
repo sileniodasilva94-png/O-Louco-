@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.vosk.LibVosk
+import org.vosk.LogLevel
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.BufferedInputStream
@@ -37,7 +39,9 @@ data class VoskManagerState(
     val downloadedMb: Float = 0f,
     val totalMb: Float = 0f,
     val statusMessage: String = "Nenhum pacote de voz offline baixado ainda.",
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val offlineTtsReady: Boolean? = null,
+    val offlineTtsStatus: String = "Toque em 'Testar Voz Local' para verificar o pacote de voz offline."
 )
 
 /**
@@ -311,29 +315,64 @@ object VoskOfflineSpeechManager {
         deleted
     }
 
-    fun getOrLoadModel(context: Context, modelId: String): Model? {
-        val targetId = firstAvailableModelId(context, modelId) ?: return null
+    fun getOrLoadModel(context: Context, modelId: String): Model? =
+        getOrLoadModelResult(context, modelId).getOrNull()
+
+    fun getOrLoadModelResult(context: Context, modelId: String): Result<Model> {
+        val targetId = firstAvailableModelId(context, modelId)
+            ?: return Result.failure(IllegalStateException("Nenhum pacote de voz Vosk instalado. Baixe Português (~31 MB) primeiro."))
         synchronized(modelLock) {
             if (loadedModel != null && loadedModelId == targetId) {
-                return loadedModel
+                return Result.success(loadedModel!!)
             }
             runCatching { loadedModel?.close() }
             loadedModel = null
             loadedModelId = null
             val dir = modelDir(context, modelSpecFor(targetId))
-            if (!isModelValid(dir)) return null
-            return runCatching {
-                Model(dir.absolutePath).also {
-                    loadedModel = it
-                    loadedModelId = targetId
-                }
-            }.getOrNull()
+            if (!isModelValid(dir)) {
+                return Result.failure(IllegalStateException("Ficheiros do modelo '$targetId' incompletos. Apague e baixe novamente."))
+            }
+            return try {
+                runCatching { LibVosk.setLogLevel(LogLevel.WARNINGS) }
+                val m = Model(dir.absolutePath)
+                loadedModel = m
+                loadedModelId = targetId
+                _state.value = _state.value.copy(
+                    errorMessage = null,
+                    statusMessage = "Motor de voz Vosk (${targetId.uppercase()}) carregado e pronto offline!"
+                )
+                Result.success(m)
+            } catch (t: Throwable) {
+                val detail = "${t.javaClass.simpleName}: ${t.localizedMessage ?: "falha nativa ao carregar libvosk"}"
+                _state.value = _state.value.copy(
+                    errorMessage = detail,
+                    statusMessage = "Falha ao iniciar o motor Vosk neste aparelho."
+                )
+                Result.failure(IllegalStateException(detail, t))
+            }
         }
     }
 
-    fun createRecognizer(context: Context, modelId: String, sampleRate: Float = 16000f): Recognizer? {
-        val model = getOrLoadModel(context, modelId) ?: return null
-        return runCatching { Recognizer(model, sampleRate) }.getOrNull()
+    fun createRecognizer(context: Context, modelId: String, sampleRate: Float = 16000f): Recognizer? =
+        createRecognizerResult(context, modelId, sampleRate).getOrNull()
+
+    fun createRecognizerResult(context: Context, modelId: String, sampleRate: Float = 16000f): Result<Recognizer> {
+        val modelRes = getOrLoadModelResult(context, modelId)
+        val model = modelRes.getOrElse { return Result.failure(it) }
+        return try {
+            Result.success(Recognizer(model, sampleRate))
+        } catch (t: Throwable) {
+            val detail = "${t.javaClass.simpleName}: ${t.localizedMessage ?: "falha ao criar reconhecedor"}"
+            _state.value = _state.value.copy(errorMessage = detail)
+            Result.failure(IllegalStateException(detail, t))
+        }
+    }
+
+    fun updateOfflineTtsStatus(ready: Boolean, message: String) {
+        _state.value = _state.value.copy(
+            offlineTtsReady = ready,
+            offlineTtsStatus = message
+        )
     }
 
     fun releaseModel() {

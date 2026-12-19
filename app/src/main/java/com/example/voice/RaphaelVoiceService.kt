@@ -211,6 +211,15 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 }
             }
         }
+
+        fun openInstallTtsVoiceData(context: Context) {
+            val intent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }.onFailure {
+                openAndroidTtsSettings(context)
+            }
+        }
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -379,6 +388,24 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     handleTtsError(utteranceId)
                 }
             })
+
+            // Inspect offline Portuguese TTS availability for the 3-pillar Offline screen
+            runCatching {
+                val offlinePtVoices = tts?.voices?.filter { v ->
+                    v.locale.language.equals("pt", ignoreCase = true) && !v.isNetworkConnectionRequired
+                }.orEmpty()
+                if (offlinePtVoices.isNotEmpty()) {
+                    VoskOfflineSpeechManager.updateOfflineTtsStatus(
+                        true,
+                        "Voz offline PT pronta (${offlinePtVoices.size} voz(es) instalada(s) neste telemóvel)."
+                    )
+                } else {
+                    VoskOfflineSpeechManager.updateOfflineTtsStatus(
+                        false,
+                        "Nenhuma voz PT offline encontrada. Toque em 'Instalar Voz PT Offline' abaixo."
+                    )
+                }
+            }
 
             val queued = pendingSpeakText
             if (!queued.isNullOrBlank()) {
@@ -1475,14 +1502,15 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         promoteToForeground("Voz offline própria (Vosk) ativa")
 
         voskJob = serviceScope.launch(Dispatchers.IO) {
-            val recognizer = VoskOfflineSpeechManager.createRecognizer(applicationContext, modelId, 16000f)
-            if (recognizer == null) {
+            val recognizerRes = VoskOfflineSpeechManager.createRecognizerResult(applicationContext, modelId, 16000f)
+            val recognizer = recognizerRes.getOrElse { err ->
+                val detail = err.localizedMessage ?: "Falha ao carregar o modelo Vosk offline."
                 RaphaelVoiceBus.update {
                     it.copy(
                         phase = HologramPhase.SUSPENDED,
                         isMicrophoneActive = false,
                         usingVoskOffline = false,
-                        statusExplanation = "Falha ao carregar o modelo Vosk offline. Tente baixar novamente."
+                        statusExplanation = "Erro Vosk: $detail"
                     )
                 }
                 return@launch

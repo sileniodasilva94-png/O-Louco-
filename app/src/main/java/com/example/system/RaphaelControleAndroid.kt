@@ -195,6 +195,10 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
                 launchByPackageOrAlias("com.spotify.music", "Spotify", "spotify")
             clean == "play store" || clean == "playstore" || clean == "loja" ->
                 launchByPackageOrAlias("com.android.vending", "Play Store", "play store", "vending")
+            clean == "vidmate" || clean == "vid mate" ->
+                openVidMate("")
+            clean == "smart play" || clean == "smartplay" ->
+                openSmartPlay()
             clean == "mapas" || clean == "google maps" || clean == "maps" ->
                 launchByPackageOrAlias("com.google.android.apps.maps", "Google Maps", "maps", "mapas")
             clean == "chrome" ->
@@ -696,6 +700,53 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         return am.canScheduleExactAlarms()
+    }
+
+    fun openPlayStoreSearch(query: String): ActionExecutionResult {
+        val clean = query.trim()
+        val uri = if (clean.isBlank()) {
+            Uri.parse("market://home")
+        } else {
+            Uri.parse("market://search?q=${Uri.encode(clean)}&c=apps")
+        }
+        val marketIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (marketIntent.resolveActivity(context.packageManager) != null) {
+            return startSafely(
+                marketIntent,
+                "Play Store aberta${if (clean.isNotBlank()) " para \"$clean\"" else ""}. Por segurança do Android, confirme o toque em Instalar na loja.",
+                "Play Store"
+            )
+        }
+        val webIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("https://play.google.com/store/search?q=${Uri.encode(clean)}&c=apps")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return startSafely(webIntent, "Página da Play Store aberta para \"$clean\".", "Play Store")
+    }
+
+    fun openVidMate(query: String = ""): ActionExecutionResult {
+        val candidates = listOf("com.nemo.vidmate", "com.vidmate.video", "com.video.fun.app")
+        for (pkg in candidates) {
+            val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                return startSafely(launch, "VidMate aberto${if (query.isNotBlank()) " (pesquise: $query)" else ""}.", "VidMate")
+            }
+        }
+        val byAlias = launchFirstMatchingApp("vidmate", "vid mate")
+        if (byAlias != null) return byAlias
+        return ActionExecutionResult(
+            false,
+            "VidMate não está instalado neste telemóvel. Por segurança do Android não posso instalar APKs silenciosamente; use a Play Store ou baixe do site oficial."
+        )
+    }
+
+    fun openSmartPlay(): ActionExecutionResult {
+        val byAlias = launchFirstMatchingApp("smart play", "smartplay")
+        if (byAlias != null) return byAlias
+        return openPlayStoreSearch("Smart Play")
     }
 
     fun isNotificationListenerEnabled(): Boolean =

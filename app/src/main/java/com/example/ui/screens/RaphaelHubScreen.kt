@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.Key
@@ -129,7 +131,12 @@ fun RaphaelHubScreen(
     onDismissInstallSetup: () -> Unit,
     onOpenChaveScreen: () -> Unit = {},
     voskState: VoskManagerState = VoskManagerState(),
-    onOpenOfflineScreen: () -> Unit = {}
+    onOpenOfflineScreen: () -> Unit = {},
+    creatorVerified: Boolean = false,
+    onRequestCreatorUnlock: () -> Unit = {},
+    onAnalyzeDocument: (Uri) -> Unit = {},
+    onDownloadImage: (String, String) -> Unit = { _, _ -> },
+    onOpenInAppImage: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -142,6 +149,14 @@ fun RaphaelHubScreen(
         if (uri != null) {
             onAnalyzePhoto(uri, pendingPhotoQuestion.ifBlank { inputText.ifBlank { "Analisa esta imagem em detalhe." } })
             pendingPhotoQuestion = ""
+        }
+    }
+
+    val documentPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onAnalyzeDocument(uri)
         }
     }
 
@@ -355,8 +370,8 @@ fun RaphaelHubScreen(
                             text = when {
                                 voskState.downloadingModelId != null -> "Vosk ${(voskState.progress * 100).toInt()}%"
                                 settings.offlineAiMode -> "Offline ON"
-                                voskReady -> "Vosk OK"
-                                else -> "Baixar Voz"
+                                voskReady -> "3 Motores"
+                                else -> "Offline"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = when {
@@ -367,6 +382,21 @@ fun RaphaelHubScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+
+                Surface(
+                    onClick = onRequestCreatorUnlock,
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (creatorVerified) HoloEmerald.copy(alpha = 0.16f) else ElevatedHoloSurface,
+                    border = BorderStroke(1.dp, if (creatorVerified) HoloEmerald else HoloAmber.copy(alpha = 0.55f)),
+                    modifier = Modifier.testTag("home_creator_pill")
+                ) {
+                    Text(
+                        text = if (creatorVerified) "Mestre" else "Código",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (creatorVerified) HoloEmerald else HoloAmber,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                    )
                 }
             }
 
@@ -590,7 +620,9 @@ fun RaphaelHubScreen(
                         message = msg,
                         onSpeak = { onSpeakText(msg.content) },
                         onShare = { RaphaelToolbox.shareText(context, "RAPHAEL AI • ${msg.agentTag}", msg.content) },
-                        onExportPdf = { onExportPdf(msg.agentTag.ifBlank { "Resposta Raphael" }, msg.content) }
+                        onExportPdf = { onExportPdf(msg.agentTag.ifBlank { "Resposta Raphael" }, msg.content) },
+                        onDownloadImage = onDownloadImage,
+                        onOpenInAppImage = onOpenInAppImage
                     )
                 }
             }
@@ -683,6 +715,19 @@ fun RaphaelHubScreen(
                             imageVector = Icons.Default.ImageSearch,
                             contentDescription = "Selecionar imagem para análise",
                             tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            documentPicker.launch(arrayOf("*/*"))
+                        },
+                        modifier = Modifier.testTag("analyze_document_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Description,
+                            contentDescription = "Analisar ficheiro",
+                            tint = MaterialTheme.colorScheme.secondary
                         )
                     }
 
@@ -786,7 +831,9 @@ private fun HoloChatBubble(
     message: ChatMessageEntity,
     onSpeak: () -> Unit,
     onShare: () -> Unit,
-    onExportPdf: () -> Unit
+    onExportPdf: () -> Unit,
+    onDownloadImage: (String, String) -> Unit = { _, _ -> },
+    onOpenInAppImage: (String, String) -> Unit = { _, _ -> }
 ) {
     val clipboard = LocalClipboardManager.current
     val isUser = message.role == "USER"
@@ -847,35 +894,106 @@ private fun HoloChatBubble(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                if (!message.imageUrl.isNullOrBlank()) {
+                val multiImages = remember(message.imageUrlsCsv) {
+                    message.imageUrlsCsv.split("||").map { it.trim() }.filter { it.startsWith("https://") }.distinct().take(4)
+                }
+                if (multiImages.size >= 2) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    SubcomposeAsyncImage(
-                        model = message.imageUrl,
-                        contentDescription = "Imagem gerada dentro da aplicação",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 160.dp, max = 250.dp)
-                            .clip(RoundedCornerShape(14.dp)),
-                        loading = {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(160.dp)
-                                    .background(DeepSpaceSurface),
-                                contentAlignment = Alignment.Center
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        multiImages.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                CircularProgressIndicator()
+                                pair.forEachIndexed { idx, imgUrl ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(110.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(DeepSpaceSurface)
+                                    ) {
+                                        SubcomposeAsyncImage(
+                                            model = imgUrl,
+                                            contentDescription = "Imagem real de referência",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(3.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            IconButton(
+                                                onClick = { onOpenInAppImage(imgUrl, "Referência ${idx + 1}") },
+                                                modifier = Modifier.background(AbyssalVoid.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                                            ) {
+                                                Icon(Icons.Default.ImageSearch, "Ampliar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                                            }
+                                            IconButton(
+                                                onClick = { onDownloadImage(imgUrl, "Raphael_Ref_${idx + 1}") },
+                                                modifier = Modifier.background(AbyssalVoid.copy(alpha = 0.72f), RoundedCornerShape(6.dp))
+                                            ) {
+                                                Icon(Icons.Default.Download, "Baixar", tint = HoloEmerald, modifier = Modifier.size(15.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
                             }
-                        },
-                        error = {
-                            Text(
-                                text = "Não foi possível carregar a pré-visualização da imagem.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = HoloAmber
-                            )
                         }
-                    )
+                    }
+                } else if (!message.imageUrl.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        SubcomposeAsyncImage(
+                            model = message.imageUrl,
+                            contentDescription = "Imagem gerada dentro da aplicação",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 160.dp, max = 250.dp)
+                                .clip(RoundedCornerShape(14.dp)),
+                            loading = {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(160.dp)
+                                        .background(DeepSpaceSurface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            },
+                            error = {
+                                Text(
+                                    text = "Não foi possível carregar a pré-visualização da imagem.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = HoloAmber
+                                )
+                            }
+                        )
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(
+                                onClick = { onOpenInAppImage(message.imageUrl, "Imagem") },
+                                modifier = Modifier.background(AbyssalVoid.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                            ) {
+                                Icon(Icons.Default.ImageSearch, "Ampliar", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { onDownloadImage(message.imageUrl, "Raphael_Img") },
+                                modifier = Modifier.background(AbyssalVoid.copy(alpha = 0.72f), RoundedCornerShape(8.dp))
+                            ) {
+                                Icon(Icons.Default.Download, "Baixar imagem", tint = HoloEmerald, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
                 }
 
                 if (!isUser) {

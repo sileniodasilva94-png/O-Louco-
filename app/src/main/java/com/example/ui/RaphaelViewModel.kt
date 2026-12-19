@@ -16,7 +16,13 @@ import com.example.ai.OfflineComandos
 import com.example.ai.RaphaelAI
 import com.example.ai.RaphaelAgent
 import com.example.ai.ResearchSource
+import com.example.ai.WebContentExtractor
+import com.example.ai.WorldNewsArticle
+import com.example.ai.WorldNewsEngine
 import com.example.ai.sanitizeApiKey
+import com.example.security.CreatorSecurityManager
+import com.example.security.CreatorSecurityState
+import com.example.system.RaphaelDownloader
 import com.example.config.AiProviderType
 import com.example.config.HologramThemePalette
 import com.example.config.KeylessVoiceEngine
@@ -135,6 +141,20 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
     private val _researchReferenceImage = MutableStateFlow<String?>(null)
     val researchReferenceImage: StateFlow<String?> = _researchReferenceImage.asStateFlow()
 
+    private val _researchReferenceImages = MutableStateFlow<List<String>>(emptyList())
+    val researchReferenceImages: StateFlow<List<String>> = _researchReferenceImages.asStateFlow()
+
+    private val _researchConsensusLabel = MutableStateFlow("")
+    val researchConsensusLabel: StateFlow<String> = _researchConsensusLabel.asStateFlow()
+
+    private val _worldNewsArticles = MutableStateFlow<List<WorldNewsArticle>>(emptyList())
+    val worldNewsArticles: StateFlow<List<WorldNewsArticle>> = _worldNewsArticles.asStateFlow()
+
+    private val _guineaBissauMapUrl = MutableStateFlow<String?>(null)
+    val guineaBissauMapUrl: StateFlow<String?> = _guineaBissauMapUrl.asStateFlow()
+
+    val creatorSecurityState: StateFlow<CreatorSecurityState> = CreatorSecurityManager.state
+
     private val _mapResults = MutableStateFlow<List<MapPlaceResult>>(emptyList())
     val mapResults: StateFlow<List<MapPlaceResult>> = _mapResults.asStateFlow()
 
@@ -168,16 +188,19 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
     init {
         viewModelScope.launch {
             VoskOfflineSpeechManager.refreshInstalled(context)
+            val s = CreatorSecurityManager.initialize(config)
             raphaelAI.initialize()
             refreshDeviceState()
             if (memoryRepository.getRecentChatSnapshot(1).isEmpty()) {
-                val s = config.currentSettings()
                 memoryRepository.addChatMessage(
                     role = "RAPHAEL",
-                    content = "Sistemas operacionais, ${s.userTitle}. Sou o RAPHAEL AI 1988004, com núcleo vocal independente e controlo direto de aplicações pronto.",
+                    content = "Sistemas operacionais. Sou o RAPHAEL AI. Enquanto o código do Criador não for confirmado, opero em modo neutro. Diga ou digite uma instrução para começar.",
                     agentTag = "CÉREBRO CENTRAL",
                     providerTag = "LOCAL"
                 )
+            }
+            if (s.remoteBlocklistUrl.isNotBlank()) {
+                CreatorSecurityManager.checkRemoteBlocklist(config)
             }
         }
 
@@ -407,22 +430,154 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             _isBusy.value = true
             try {
                 val current = config.currentSettings()
-                val sources = orchestrator.performWebResearch(query, current.webSearchApiKey)
+                val searchKey = current.webSearchApiKey.ifBlank {
+                    current.tavilySearchApiKey.ifBlank { current.braveSearchApiKey }
+                }
+                val sources = orchestrator.performWebResearch(query, searchKey)
                 _researchResults.value = sources
-                _researchReferenceImage.value = orchestrator.resolveReferenceImageUrl(query, sources)
+                val imgs = WebContentExtractor.fetchReferenceImages(query, limit = 4)
+                _researchReferenceImages.value = imgs
+                _researchReferenceImage.value = imgs.firstOrNull()
                 val output = orchestrator.processTextOrMission(
                     userInput = "Pesquisa e compara fontes sobre: $query",
                     settings = current,
                     forcedAgent = RaphaelAgent.PESQUISA
                 )
                 _researchSummary.value = output.text
-                if (!output.imageUrl.isNullOrBlank()) {
-                    _researchReferenceImage.value = output.imageUrl
+                if (output.imageUrls.isNotEmpty()) {
+                    _researchReferenceImages.value = output.imageUrls
+                    _researchReferenceImage.value = output.imageUrls.firstOrNull()
+                }
+                _researchConsensusLabel.value = output.consensusLabel.orEmpty()
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun runWorldNews(topic: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val report = WorldNewsEngine.fetchWorldNews(topicFilter = topic, maxPerFeed = 4, includeImages = true)
+                _worldNewsArticles.value = report.articles
+                _researchSummary.value = report.formattedText
+                _researchResults.value = report.articles.take(12).map {
+                    ResearchSource(
+                        title = "[${it.category}] ${it.title}",
+                        snippet = listOf(it.source, it.publishedAt, it.summary).filter { p -> p.isNotBlank() }.joinToString(" • "),
+                        url = it.url
+                    )
+                }
+                _researchReferenceImages.value = report.imageUrls.take(4)
+                _researchReferenceImage.value = report.imageUrls.firstOrNull()
+                _researchConsensusLabel.value = "${report.articles.size} manchetes em tempo real (${report.categorySummary.size} frentes globais)"
+                if (report.articles.isEmpty()) {
+                    _statusToast.value = "Sem ligação ou feeds indisponíveis agora."
                 }
             } finally {
                 _isBusy.value = false
             }
         }
+    }
+
+    fun loadGuineaBissauMap() {
+        viewModelScope.launch {
+            val url = RaphaelDownloader.resolveGuineaBissauMapUrl()
+            _guineaBissauMapUrl.value = url
+            if (url == null) {
+                _statusToast.value = "Verifique a internet para carregar o mapa da Guiné-Bissau."
+            }
+        }
+    }
+
+    fun downloadGuineaBissauMap() {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = RaphaelDownloader.downloadGuineaBissauMap(context)
+                _statusToast.value = res.getOrElse { it.localizedMessage ?: "Falha ao baixar o mapa." }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun downloadImageToGallery(url: String, label: String = "Raphael_Img") {
+        viewModelScope.launch {
+            val safe = label.replace(Regex("[^a-zA-Z0-9_]"), "_").take(24).ifBlank { "Raphael" }
+            val ext = if (url.contains(".png", true)) "png" else "jpg"
+            val res = RaphaelDownloader.downloadImageToGallery(context, url, "${safe}_${System.currentTimeMillis()}.$ext")
+            _statusToast.value = res.getOrElse { it.localizedMessage ?: "Falha ao baixar imagem." }
+        }
+    }
+
+    fun downloadFileUrl(url: String, label: String? = null) {
+        val res = RaphaelDownloader.enqueueDownload(context, url, label)
+        _statusToast.value = res.getOrElse { it.localizedMessage ?: "Falha ao iniciar download." }
+    }
+
+    fun analyzePickedDocument(uri: Uri) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
+                val name = runCatching {
+                    context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) c.getString(0) else null
+                    }
+                }.getOrNull() ?: uri.lastPathSegment ?: "ficheiro"
+
+                if (mime.startsWith("image/")) {
+                    analyzeSelectedImage(uri, "Analisa e identifica em detalhe o que está neste ficheiro de imagem: $name")
+                    return@launch
+                }
+                val isMedia = mime.startsWith("video/") || mime.startsWith("audio/")
+                if (isMedia) {
+                    val kind = if (mime.startsWith("video/")) "Vídeo" else "Áudio/Música"
+                    memoryRepository.addChatMessage("USER", "Ficheiro anexado ($kind): $name", "FICHEIRO", "LOCAL")
+                    val reply = "Identifiquei o ficheiro **$name** como **$kind** ($mime). Pode reproduzi-lo diretamente dentro do RAPHAEL usando o botão de abrir média."
+                    memoryRepository.addChatMessage("RAPHAEL", reply, "ANÁLISE DE FICHEIRO", "LOCAL")
+                    _statusToast.value = "$kind identificado: $name"
+                    return@launch
+                }
+                val preview = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                            it.readText().take(3500)
+                        }.orEmpty()
+                    }.getOrDefault("")
+                }
+                if (preview.isBlank() || mime == "application/pdf") {
+                    memoryRepository.addChatMessage("USER", "Ficheiro anexado ($mime): $name", "FICHEIRO", "LOCAL")
+                    val msg = if (mime == "application/pdf") {
+                        "Identifiquei o documento PDF **$name**. Em telemóveis 32-bit, cole o trecho principal no chat ou use um motor online para resumo profundo do PDF."
+                    } else {
+                        "Não foi possível extrair texto legível de **$name** ($mime)."
+                    }
+                    memoryRepository.addChatMessage("RAPHAEL", msg, "ANÁLISE DE FICHEIRO", "LOCAL")
+                    return@launch
+                }
+                sendCommand(
+                    "Analisa este ficheiro ($name, tipo $mime) e resume os pontos principais, riscos e ações recomendadas:\n\n$preview",
+                    speakResult = true
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun openPlayStoreSearch(query: String = "") {
+        _statusToast.value = deviceController.openPlayStoreSearch(query).message
+    }
+
+    fun openVidMate() {
+        _statusToast.value = deviceController.openVidMate().message
+    }
+
+    fun openSmartPlay() {
+        _statusToast.value = deviceController.openSmartPlay().message
     }
 
     fun searchMapPlaces(query: String) {
@@ -950,6 +1105,69 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             _statusToast.value = "Integrações opcionais guardadas e ligadas ao Raphael!"
+        }
+    }
+
+    fun saveSpecializedAgentKey(agentId: String, rawKey: String) {
+        val clean = sanitizeApiKey(rawKey)
+        viewModelScope.launch {
+            config.updateSettings { s ->
+                when (agentId.lowercase()) {
+                    "suno" -> s.copy(sunoApiKey = clean)
+                    "udio" -> s.copy(udioApiKey = clean)
+                    "pollinations" -> s.copy(pollinationsApiKey = clean)
+                    "huggingface" -> s.copy(huggingFaceApiKey = clean)
+                    "kling" -> s.copy(klingApiKey = clean)
+                    "runway" -> s.copy(runwayApiKey = clean)
+                    "groq" -> s.copy(groqApiKey = clean)
+                    "openrouter" -> s.copy(openRouterApiKey = clean)
+                    "tavily" -> s.copy(tavilySearchApiKey = clean, webSearchApiKey = clean.ifBlank { s.webSearchApiKey })
+                    "brave" -> s.copy(braveSearchApiKey = clean, webSearchApiKey = clean.ifBlank { s.webSearchApiKey })
+                    else -> s
+                }
+            }
+            _statusToast.value = "Chave do agente ${agentId.uppercase()} guardada!"
+        }
+    }
+
+    fun verifyCreatorCodeInput(input: String): Boolean {
+        val hash = settings.value.creatorCodeHash
+        return if (CreatorSecurityManager.verifyCode(input, hash)) {
+            CreatorSecurityManager.markVerified()
+            _statusToast.value = "Criador verificado! Lealdade absoluta ativada."
+            true
+        } else {
+            _statusToast.value = "Código incorreto. Acesso de Criador recusado."
+            false
+        }
+    }
+
+    fun lockCreatorSession() {
+        CreatorSecurityManager.lockSession()
+        _statusToast.value = "Sessão do Criador bloqueada."
+    }
+
+    fun updateRemoteBlocklistUrl(url: String) {
+        viewModelScope.launch {
+            config.updateSettings { it.copy(remoteBlocklistUrl = url.trim()) }
+            _statusToast.value = "URL de controlo remoto guardada."
+        }
+    }
+
+    fun checkRemoteBlocklistNow() {
+        viewModelScope.launch {
+            val res = CreatorSecurityManager.checkRemoteBlocklist(config)
+            _statusToast.value = res.fold(
+                onSuccess = { blocked -> if (blocked) "Cópia bloqueada pela lista remota!" else "Cópia autorizada." },
+                onFailure = { it.localizedMessage ?: "Falha ao verificar controlo remoto." }
+            )
+        }
+    }
+
+    fun setLocalCopyBlocked(blocked: Boolean) {
+        viewModelScope.launch {
+            CreatorSecurityManager.setLocalCopyBlocked(config, blocked)
+            _statusToast.value = if (blocked) "Esta cópia foi bloqueada." else "Cópia desbloqueada pelo Criador."
         }
     }
 }
