@@ -866,7 +866,7 @@ class AIOrchestrator(
             .take(100)
             .ifBlank { query.take(100) }
         val encoded = URLEncoder.encode("Reference photograph or clear informative visual illustration of: $clean, realistic, sharp focus, high quality", "UTF-8")
-        return "https://image.pollinations.ai/prompt/$encoded?model=flux&width=768&height=512&nologo=true"
+        return "https://gen.pollinations.ai/image/$encoded?model=flux&width=768&height=512&nologo=true"
     }
 
     private fun queryWikipedia(lang: String, cleanQuery: String, out: MutableList<ResearchSource>) {

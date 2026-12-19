@@ -627,7 +627,7 @@ private fun OptionalIntegrationsCard(
                     OutlinedTextField(
                         value = ollamaModel,
                         onValueChange = { ollamaModel = it },
-                        label = { Text("Modelo Ollama (ex: llama3.2 / gemma3)") },
+                        label = { Text("Modelo Ollama (ex: gemma4 / llama3.2)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

@@ -64,18 +64,24 @@ object KeylessAiEngines {
                 put("temperature", 0.7)
             }.toString()
 
-            val postReq = Request.Builder()
-                .url("https://text.pollinations.ai/openai")
-                .addHeader("User-Agent", "RaphaelAI/1.0")
-                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
+            for (endpoint in listOf(
+                "https://gen.pollinations.ai/v1/chat/completions",
+                "https://text.pollinations.ai/openai"
+            )) {
+                val postReq = Request.Builder()
+                    .url(endpoint)
+                    .addHeader("Accept", "application/json")
+                    .addHeader("User-Agent", "RaphaelAI/2.0")
+                    .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
 
-            client.newCall(postReq).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (resp.isSuccessful && raw.isNotBlank()) {
-                    val extracted = parseOpenAiMessage(raw)
-                    if (extracted.isNotBlank()) {
-                        return@withContext AiTextResult(true, extracted, label)
+                client.newCall(postReq).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful && raw.isNotBlank()) {
+                        val extracted = parseOpenAiMessage(raw)
+                        if (extracted.isNotBlank()) {
+                            return@withContext AiTextResult(true, extracted, label)
+                        }
                     }
                 }
             }
@@ -113,27 +119,32 @@ object KeylessAiEngines {
             val encoded = URLEncoder.encode(prompt.trim().take(400), "UTF-8")
             val encModel = URLEncoder.encode(model, "UTF-8")
             val seed = (System.currentTimeMillis() % 999_999L)
-            val url = "https://image.pollinations.ai/prompt/$encoded?model=$encModel&width=768&height=768&nologo=true&seed=$seed"
+            val urls = listOf(
+                "https://gen.pollinations.ai/image/$encoded?model=$encModel&width=768&height=768&nologo=true&seed=$seed",
+                "https://image.pollinations.ai/prompt/$encoded?model=$encModel&width=768&height=768&nologo=true&seed=$seed"
+            )
+            var lastCode = 0
+            for (url in urls) {
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("User-Agent", "RaphaelAI/2.0")
+                    .get()
+                    .build()
 
-            val req = Request.Builder()
-                .url(url)
-                .addHeader("User-Agent", "RaphaelAI/1.0")
-                .get()
-                .build()
-
-            client.newCall(req).execute().use { resp ->
-                val ct = resp.header("Content-Type").orEmpty()
-                if (resp.isSuccessful && ct.startsWith("image/")) {
-                    AiImageResult(
-                        success = true,
-                        imageUrl = url,
-                        statusLabel = "Imagem real gerada sem chave via $label",
-                        providerName = label
-                    )
-                } else {
-                    AiImageResult(false, null, "HTTP ${resp.code}", label, errorMessage = "HTTP ${resp.code}")
+                client.newCall(req).execute().use { resp ->
+                    lastCode = resp.code
+                    val ct = resp.header("Content-Type").orEmpty()
+                    if (resp.isSuccessful && ct.startsWith("image/")) {
+                        return@withContext AiImageResult(
+                            success = true,
+                            imageUrl = url,
+                            statusLabel = "Imagem real gerada sem chave via $label",
+                            providerName = label
+                        )
+                    }
                 }
             }
+            AiImageResult(false, null, "HTTP $lastCode", label, errorMessage = "HTTP $lastCode")
         } catch (e: Exception) {
             AiImageResult(false, null, "Erro de rede", label, errorMessage = e.localizedMessage)
         }

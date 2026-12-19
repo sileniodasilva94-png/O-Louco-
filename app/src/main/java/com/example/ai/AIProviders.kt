@@ -432,25 +432,31 @@ class PollinationsProvider(
                 put("temperature", 0.7)
             }.toString()
 
-            val requestBuilder = Request.Builder()
-                .url("https://text.pollinations.ai/openai")
-                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
-
             val pollKey = sanitizeApiKey(settings.pollinationsApiKey)
-            if (pollKey.isNotEmpty()) {
-                requestBuilder.addHeader("Authorization", "Bearer $pollKey")
-            }
+            for (endpoint in listOf(
+                "https://gen.pollinations.ai/v1/chat/completions",
+                "https://text.pollinations.ai/openai"
+            )) {
+                val requestBuilder = Request.Builder()
+                    .url(endpoint)
+                    .addHeader("Accept", "application/json")
+                    .addHeader("User-Agent", "RaphaelAI/2.0")
+                    .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                if (pollKey.isNotEmpty()) {
+                    requestBuilder.addHeader("Authorization", "Bearer $pollKey")
+                }
 
-            client.newCall(requestBuilder.build()).execute().use { response ->
-                val raw = response.body?.string().orEmpty()
-                if (response.isSuccessful && raw.isNotBlank()) {
-                    val extracted = parseOpenAiStyleContent(raw)
-                    if (extracted.isNotBlank()) {
-                        return@withContext AiTextResult(
-                            success = true,
-                            text = extracted,
-                            providerName = displayName
-                        )
+                client.newCall(requestBuilder.build()).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (response.isSuccessful && raw.isNotBlank()) {
+                        val extracted = parseOpenAiStyleContent(raw)
+                        if (extracted.isNotBlank()) {
+                            return@withContext AiTextResult(
+                                success = true,
+                                text = extracted,
+                                providerName = displayName
+                            )
+                        }
                     }
                 }
             }
@@ -497,34 +503,39 @@ class PollinationsProvider(
             val encoded = URLEncoder.encode(prompt.trim(), "UTF-8")
             val model = URLEncoder.encode(settings.pollinationsImageModel.ifBlank { "flux" }, "UTF-8")
             val seed = (System.currentTimeMillis() % 999_999L)
-            val url = "https://image.pollinations.ai/prompt/$encoded?model=$model&width=1024&height=1024&nologo=true&seed=$seed"
+            val urls = listOf(
+                "https://gen.pollinations.ai/image/$encoded?model=$model&width=1024&height=1024&nologo=true&seed=$seed",
+                "https://image.pollinations.ai/prompt/$encoded?model=$model&width=1024&height=1024&nologo=true&seed=$seed"
+            )
+            val pollKey = sanitizeApiKey(settings.pollinationsApiKey)
+            var lastCode = 0
+            for (url in urls) {
+                val req = Request.Builder().url(url).addHeader("User-Agent", "RaphaelAI/2.0").get().apply {
+                    if (pollKey.isNotEmpty()) {
+                        addHeader("Authorization", "Bearer $pollKey")
+                    }
+                }.build()
 
-            val req = Request.Builder().url(url).get().apply {
-                val pollKey = sanitizeApiKey(settings.pollinationsApiKey)
-                if (pollKey.isNotEmpty()) {
-                    addHeader("Authorization", "Bearer $pollKey")
-                }
-            }.build()
-
-            client.newCall(req).execute().use { resp ->
-                val contentType = resp.header("Content-Type").orEmpty()
-                if (resp.isSuccessful && contentType.startsWith("image/")) {
-                    AiImageResult(
-                        success = true,
-                        imageUrl = url,
-                        statusLabel = "Imagem real gerada e verificada via Pollinations ($model)",
-                        providerName = displayName
-                    )
-                } else {
-                    AiImageResult(
-                        success = false,
-                        imageUrl = null,
-                        statusLabel = "Falha na geração real de imagem (HTTP ${resp.code})",
-                        providerName = displayName,
-                        errorMessage = "O servidor não devolveu uma imagem válida (HTTP ${resp.code})."
-                    )
+                client.newCall(req).execute().use { resp ->
+                    lastCode = resp.code
+                    val contentType = resp.header("Content-Type").orEmpty()
+                    if (resp.isSuccessful && contentType.startsWith("image/")) {
+                        return@withContext AiImageResult(
+                            success = true,
+                            imageUrl = url,
+                            statusLabel = "Imagem real gerada e verificada via Pollinations ($model)",
+                            providerName = displayName
+                        )
+                    }
                 }
             }
+            AiImageResult(
+                success = false,
+                imageUrl = null,
+                statusLabel = "Falha na geração real de imagem (HTTP $lastCode)",
+                providerName = displayName,
+                errorMessage = "O servidor não devolveu uma imagem válida (HTTP $lastCode)."
+            )
         } catch (e: Exception) {
             AiImageResult(
                 success = false,
@@ -569,28 +580,36 @@ class PollinationsProvider(
                 ))
             }.toString()
 
-            val reqBuilder = Request.Builder()
-                .url("https://text.pollinations.ai/openai")
-                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
             val pollKey = sanitizeApiKey(settings.pollinationsApiKey)
-            if (pollKey.isNotEmpty()) {
-                reqBuilder.addHeader("Authorization", "Bearer $pollKey")
-            }
+            var lastCode = 0
+            for (endpoint in listOf(
+                "https://gen.pollinations.ai/v1/chat/completions",
+                "https://text.pollinations.ai/openai"
+            )) {
+                val reqBuilder = Request.Builder()
+                    .url(endpoint)
+                    .addHeader("Accept", "application/json")
+                    .addHeader("User-Agent", "RaphaelAI/2.0")
+                    .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                if (pollKey.isNotEmpty()) {
+                    reqBuilder.addHeader("Authorization", "Bearer $pollKey")
+                }
 
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val text = parseOpenAiStyleContent(raw)
-                if (resp.isSuccessful && text.isNotBlank()) {
-                    AiTextResult(success = true, text = text, providerName = displayName)
-                } else {
-                    AiTextResult(
-                        success = false,
-                        text = "",
-                        providerName = displayName,
-                        errorMessage = "Análise visual indisponível neste momento (HTTP ${resp.code})."
-                    )
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    lastCode = resp.code
+                    val raw = resp.body?.string().orEmpty()
+                    val text = parseOpenAiStyleContent(raw)
+                    if (resp.isSuccessful && text.isNotBlank()) {
+                        return@withContext AiTextResult(success = true, text = text, providerName = displayName)
+                    }
                 }
             }
+            AiTextResult(
+                success = false,
+                text = "",
+                providerName = displayName,
+                errorMessage = "Análise visual indisponível neste momento (HTTP $lastCode)."
+            )
         } catch (e: Exception) {
             AiTextResult(
                 success = false,
