@@ -457,50 +457,30 @@ object CurrentModelDefaults {
         "gemini-1.5-flash",
         "gemini-1.5-flash-8b",
         "gemini-1.5-pro",
-        "gemini-2.0-flash",
-        "gemini-2.0-flash-lite",
         "gemini-2.0-flash-exp",
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-pro-preview",
         "gpt-3.5-turbo",
         "gpt-4",
         "gpt-4-turbo",
-        "gpt-4o",
-        "gpt-4o-mini",
-        "gpt-4.1",
-        "gpt-4.1-mini",
-        "gpt-4.1-nano",
         "grok-beta",
         "grok-2",
         "grok-2-latest",
         "grok-2-1212",
-        "grok-3",
-        "grok-3-mini",
-        "grok-3-latest",
         "gemma2-9b-it",
         "mixtral-8x7b-32768",
         "llama3-8b-8192",
         "llama3-70b-8192",
-        "google/gemini-2.0-flash-exp:free",
-        "meta-llama/llama-3.2-3b-instruct:free",
-        "meta-llama/llama-3.3-70b-instruct:free",
-        "deepseek/deepseek-chat-v3-0324:free",
-        "mistralai/mistral-small-3.1-24b-instruct:free",
-        "mistral-small-2506"
+        "google/gemini-2.0-flash-exp:free"
     )
 
     fun isDeprecatedModel(modelId: String): Boolean {
         val m = modelId.trim().lowercase()
         if (m.isEmpty()) return false
         return m in DEPRECATED_EXACT ||
+            m.startsWith("gemini-1.0") ||
             m.startsWith("gemini-1.5") ||
-            m.startsWith("gemini-2.0") ||
             m.startsWith("grok-2") ||
             m.startsWith("grok-beta") ||
-            m.startsWith("gpt-3.5") ||
-            m.startsWith("gpt-4o") ||
-            m.startsWith("gpt-4.1")
+            m.startsWith("gpt-3.5")
     }
 
     fun defaultFor(type: AiProviderType): String = when (type) {
@@ -596,12 +576,15 @@ object LiveModelDiscovery {
             val l = name.lowercase()
             when {
                 l == "gemini-flash-latest" -> 1000
+                l.startsWith("gemini-3") && l.contains("flash") -> 960
+                l.contains("2.5-flash") && !l.contains("lite") -> 920
                 l.contains("flash") && !l.contains("lite") && !l.contains("exp") && !l.contains("preview") -> 900
-                l.contains("flash-lite") && !l.contains("exp") -> 820
+                l.contains("flash-lite") && !l.contains("exp") -> 840
                 l.contains("flash") -> 800
                 l == "gemini-pro-latest" -> 760
                 l.startsWith("gemini-4") -> 740
                 l.startsWith("gemini-3") -> 720
+                l.contains("2.5-pro") -> 700
                 l.contains("pro") -> 650
                 else -> 500
             }
@@ -670,12 +653,15 @@ object LiveModelDiscovery {
                 l.contains("gpt-6.2") -> 920
                 l.contains("gpt-6.3") -> 900
                 l.startsWith("gpt-6") -> 880
-                l.startsWith("gpt-5") -> 800
+                l.startsWith("gpt-5") -> 860
+                l.startsWith("gpt-4.1") -> 830
+                l.startsWith("gpt-4o") -> 810
                 l == "grok-4.3" -> 960
                 l.startsWith("grok-4.7") -> 940
                 l.startsWith("grok-4.6") -> 930
                 l.startsWith("grok-4.5") -> 920
                 l.startsWith("grok-4") -> 900
+                l.startsWith("grok-3") -> 840
                 l.contains("gpt-oss-120b") -> 950
                 l.contains("gpt-oss-20b") -> 930
                 l.contains("mistral-small-latest") -> 950
@@ -842,7 +828,7 @@ class GeminiRestProvider(
         var lastError = "Sem resposta do Gemini."
         var needLiveDiscovery = false
 
-        // Phase 1: Try current active defaults first (fast path)
+        // Phase 1: Try current active defaults first (fast path; jump immediately to live /models on 404/unavailable)
         for (model in initialCandidates(settings.geminiModel)) {
             tried.add(model)
             val (ok, text, errPair) = executeGenerateCall(apiKey, model, systemPrompt, userPrompt, history, useGoogleSearchGrounding)
@@ -854,7 +840,7 @@ class GeminiRestProvider(
                 )
             }
             val (code, errMsg) = errPair
-            if (useGoogleSearchGrounding && (code == 400 || code == 403 || code == 429)) {
+            if (useGoogleSearchGrounding && (code == 400 || code == 403 || code == 404 || code == 429)) {
                 val (ok2, text2, _) = executeGenerateCall(apiKey, model, systemPrompt, userPrompt, history, false)
                 if (ok2) return@withContext AiTextResult(true, text2, "Gemini ($model)")
             }
@@ -862,7 +848,10 @@ class GeminiRestProvider(
             if (isInvalidAuthError(code, errMsg)) {
                 return@withContext AiTextResult(false, "", displayName, errorMessage = errMsg)
             }
-            if (isModelUnavailableError(code, errMsg)) needLiveDiscovery = true
+            if (isModelUnavailableError(code, errMsg)) {
+                needLiveDiscovery = true
+                break
+            }
         }
 
         // Phase 2: Query live `/v1beta/models` from the user's OWN key and retry with real active models!
@@ -1062,7 +1051,7 @@ class OpenAiCompatibleProvider(
         var lastError = "Sem resposta de $displayName."
         var needLiveDiscovery = false
 
-        // Phase 1: Try current active model(s)
+        // Phase 1: Try current active model first; jump immediately to live /models on 404/unavailable
         for (model in initialCandidates(settings)) {
             tried.add(model)
             val (ok, text, errPair) = executeChatCall(apiKey, model, messages)
@@ -1072,7 +1061,10 @@ class OpenAiCompatibleProvider(
             if (isInvalidAuthError(code, errMsg)) {
                 return@withContext AiTextResult(false, "", displayName, errorMessage = errMsg)
             }
-            if (isModelUnavailableError(code, errMsg)) needLiveDiscovery = true
+            if (isModelUnavailableError(code, errMsg)) {
+                needLiveDiscovery = true
+                break
+            }
         }
 
         // Phase 2: Query live `/models` from the user's OWN key and retry automatically!

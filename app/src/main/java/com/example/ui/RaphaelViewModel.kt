@@ -206,7 +206,7 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             RaphaelVoiceBus.recognizedCommands.collect { event ->
-                sendCommand(event.text, speakResult = true)
+                sendCommand(event.text, speakResult = true, isFromVoice = true)
             }
         }
 
@@ -214,6 +214,26 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             RaphaelVoiceBus.recognizedAudio.collect { audioEvent ->
                 handleCapturedVoiceAudio(audioEvent)
             }
+        }
+    }
+
+    @Volatile
+    private var lastVoiceCommandNorm: String = ""
+    @Volatile
+    private var lastVoiceCommandAtMs: Long = 0L
+    private val voiceDedupLock = Any()
+
+    private fun shouldDropDuplicateVoiceCommand(rawText: String): Boolean {
+        val norm = rawText.trim().lowercase().replace(Regex("\\s+"), " ")
+        if (norm.isBlank()) return true
+        val now = System.currentTimeMillis()
+        synchronized(voiceDedupLock) {
+            if (norm == lastVoiceCommandNorm && (now - lastVoiceCommandAtMs) < 3000L) {
+                return true
+            }
+            lastVoiceCommandNorm = norm
+            lastVoiceCommandAtMs = now
+            return false
         }
     }
 
@@ -249,7 +269,7 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                         spoken
                     }
                     dispatchedCommand = true
-                    sendCommand(cleaned, speakResult = true)
+                    sendCommand(cleaned, speakResult = true, isFromVoice = true)
                 } else {
                     RaphaelVoiceBus.update {
                         it.copy(statusExplanation = "Ouvi \"$spoken\" (diga \"Rapha\" ou \"Raphael\" ou desative palavra-chave).")
@@ -278,10 +298,12 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
     fun sendCommand(
         text: String,
         forcedAgent: RaphaelAgent? = null,
-        speakResult: Boolean? = null
+        speakResult: Boolean? = null,
+        isFromVoice: Boolean = false
     ) {
         val clean = text.trim()
         if (clean.isBlank()) return
+        if (isFromVoice && shouldDropDuplicateVoiceCommand(clean)) return
         viewModelScope.launch {
             _isBusy.value = true
             RaphaelVoiceBus.setProcessing(true)
@@ -334,8 +356,27 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         when (voiceState.value.phase) {
             HologramPhase.SPEAKING -> RaphaelVoiceService.interruptSpeech(context)
             HologramPhase.LISTENING -> RaphaelVoiceService.stopListening(context)
-            HologramPhase.IDLE, HologramPhase.SUSPENDED -> RaphaelVoiceService.listenOnceDirect(context)
+            HologramPhase.IDLE, HologramPhase.SUSPENDED -> {
+                if (settings.value.continuousListening) {
+                    RaphaelVoiceService.startContinuous(context)
+                } else {
+                    RaphaelVoiceService.listenOnceDirect(context)
+                }
+            }
             HologramPhase.PROCESSING -> RaphaelVoiceService.interruptSpeech(context)
+        }
+    }
+
+    fun ensureContinuousMicActive(hasMicPermission: Boolean) {
+        if (!hasMicPermission) return
+        viewModelScope.launch {
+            val s = config.currentSettings()
+            if (s.continuousListening &&
+                voiceState.value.phase != HologramPhase.SPEAKING &&
+                !voiceState.value.isMicrophoneActive
+            ) {
+                RaphaelVoiceService.startContinuous(context)
+            }
         }
     }
 
@@ -627,7 +668,7 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             .replace(Regex("(?i)^\\s*(ei|oi|ola|olá)?\\s*(raphael|rafael|rapha|rafa)[,:\\s]*"), "")
             .trim()
             .ifBlank { spokenText.trim() }
-        sendCommand(cleaned, speakResult = true)
+        sendCommand(cleaned, speakResult = true, isFromVoice = true)
     }
 
     fun sendDirectNotificationReply(key: String, replyText: String) {
@@ -894,6 +935,26 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         saveKeyAndSelectProvider(type, apiKey, selectIfNotBlank = false)
     }
 
+    private fun extractWorkedModelFromStatus(message: String): String? =
+        Regex("\\(([^)]+)\\)!$").find(message)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
+
+    private suspend fun persistProviderModelNow(type: AiProviderType, model: String) {
+        val clean = model.trim()
+        if (clean.isEmpty()) return
+        config.updateSettings { s ->
+            when (type) {
+                AiProviderType.GEMINI_REST -> s.copy(geminiModel = clean)
+                AiProviderType.OPENAI -> s.copy(openAiModel = clean)
+                AiProviderType.XAI_GROK -> s.copy(xaiModel = clean)
+                AiProviderType.GROQ -> s.copy(groqModel = clean)
+                AiProviderType.OPENROUTER -> s.copy(openRouterModel = clean)
+                AiProviderType.MISTRAL -> s.copy(mistralModel = clean)
+                AiProviderType.HUGGINGFACE -> s.copy(huggingFaceModel = clean)
+                else -> s
+            }
+        }
+    }
+
     fun saveKeyAndSelectProvider(type: AiProviderType, apiKey: String, selectIfNotBlank: Boolean = true) {
         viewModelScope.launch {
             val cleanKey = sanitizeApiKey(apiKey)
@@ -913,22 +974,29 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                 if (selectIfNotBlank && cleanKey.isNotBlank()) updated.copy(activeProvider = type) else updated
             }
             if (cleanKey.isNotBlank()) {
-                val s = config.currentSettings()
-                val res = orchestrator.testProviderConnection(type, s)
-                val discovered = orchestrator.discoverModelsFor(type, s, forceRefresh = true)
-                if (discovered.isNotEmpty()) {
-                    _liveModels.value = _liveModels.value + (type to discovered)
+                _isTestingKeyless.value = true
+                try {
+                    val s = config.currentSettings()
+                    val res = orchestrator.testProviderConnection(type, s)
+                    val discovered = orchestrator.discoverModelsFor(type, s, forceRefresh = false)
+                    if (discovered.isNotEmpty()) {
+                        _liveModels.value = _liveModels.value + (type to discovered)
+                    }
+                    val workedModel = if (res.first) extractWorkedModelFromStatus(res.second) else null
+                    if (!workedModel.isNullOrBlank()) {
+                        persistProviderModelNow(type, workedModel)
+                    } else if (!res.first && discovered.isNotEmpty()) {
+                        persistProviderModelNow(type, discovered.first())
+                    }
+                    _keylessStatus.value = res
+                    _keyDiagnostics.value = _keyDiagnostics.value + (type.displayName to res)
+                    _statusToast.value = res.second
+                } finally {
+                    _isTestingKeyless.value = false
                 }
-                // Persist whichever live current model actually succeeded so the user sees it immediately
-                val workedModel = Regex("\\(([^)]+)\\)!$").find(res.second)?.groupValues?.getOrNull(1)?.trim()
-                if (res.first && !workedModel.isNullOrBlank()) {
-                    saveProviderModel(type, workedModel)
-                }
-                _keylessStatus.value = res
-                _keyDiagnostics.value = _keyDiagnostics.value + (type.displayName to res)
-                _statusToast.value = res.second
             } else {
                 _liveModels.value = _liveModels.value - type
+                _keylessStatus.value = null
                 _statusToast.value = "Chave de ${type.displayName} removida."
             }
         }
@@ -968,6 +1036,12 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                     else -> AiProviderType.POLLINATIONS
                 }
                 val res = orchestrator.testProviderConnection(effectiveType, s)
+                if (res.first) {
+                    val workedModel = extractWorkedModelFromStatus(res.second)
+                    if (!workedModel.isNullOrBlank()) {
+                        persistProviderModelNow(effectiveType, workedModel)
+                    }
+                }
                 _keylessStatus.value = res
                 _keyDiagnostics.value = _keyDiagnostics.value + (effectiveType.displayName to res)
                 _statusToast.value = res.second

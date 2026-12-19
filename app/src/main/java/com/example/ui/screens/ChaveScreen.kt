@@ -88,14 +88,14 @@ private val ChaveProviderOptions = listOf(
         type = AiProviderType.OPENAI,
         chipLabel = "OpenAI",
         keyPageUrl = "https://platform.openai.com/api-keys",
-        description = "Usa modelos GPT-6 atuais (ex: gpt-6-luna / gpt-6.1-terra) com deteção automática pela sua chave.",
+        description = "Deteção automática dos modelos atuais disponíveis na sua conta OpenAI (GPT).",
         placeholderHint = "sk-..."
     ),
     ChaveProviderOption(
         type = AiProviderType.XAI_GROK,
         chipLabel = "xAI Grok",
         keyPageUrl = "https://console.x.ai",
-        description = "Usa os modelos Grok 4 atuais (grok-4.3 / 4.5 / 4.7) com deteção automática pela sua chave.",
+        description = "Deteção automática dos modelos Grok atuais disponíveis na sua chave.",
         placeholderHint = "xai-..."
     ),
     ChaveProviderOption(
@@ -209,7 +209,7 @@ fun ChaveScreen(
                 modifier = Modifier.align(Alignment.CenterEnd)
             ) {
                 Text(
-                    text = "v2.0",
+                    text = "v3.1",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF93C5FD),
@@ -220,27 +220,51 @@ fun ChaveScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Section 1: Sua chave (Primary Gemini key pill)
+        // Section 1: Sua chave (Reflects the selected main provider directly — zero confusion!)
         Text(
-            text = "Sua chave",
+            text = "Sua chave principal",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = Color.White
         )
         Spacer(modifier = Modifier.height(10.dp))
 
+        val primaryCardType = if (selectedOption.type == AiProviderType.POLLINATIONS) {
+            AiProviderType.GEMINI_REST
+        } else {
+            selectedOption.type
+        }
+        val primaryCardOption = ChaveProviderOptions.find { it.type == primaryCardType } ?: ChaveProviderOptions.first()
+        val primaryCardKey = keyFor(primaryCardType)
+
         KeyPillRow(
-            label = "Gemini",
-            maskedValue = maskApiKey(settings.geminiApiKey),
-            hasKey = settings.geminiApiKey.isNotBlank(),
-            actionLabel = if (settings.geminiApiKey.isNotBlank()) "Substituir" else "Adicionar",
+            label = primaryCardOption.chipLabel,
+            maskedValue = maskApiKey(primaryCardKey),
+            hasKey = primaryCardKey.isNotBlank(),
+            actionLabel = if (primaryCardKey.isNotBlank()) "Substituir" else "Adicionar",
             testTag = "chave_gemini_pill",
-            onClick = { editingProvider = AiProviderType.GEMINI_REST }
+            onClick = { editingProvider = primaryCardType }
         )
+
+        if (primaryCardType != AiProviderType.GEMINI_REST && settings.geminiApiKey.isNotBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            KeyPillRow(
+                label = "Gemini (voz/grounding)",
+                maskedValue = maskApiKey(settings.geminiApiKey),
+                hasKey = true,
+                actionLabel = "Editar",
+                testTag = "chave_gemini_secondary_pill",
+                onClick = { editingProvider = AiProviderType.GEMINI_REST }
+            )
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Chamadas de voz e o núcleo principal usam o Google Gemini quando configurado. Respostas digitadas e trabalho em segundo plano vão para o provedor escolhido abaixo.",
+            text = if (selectedOption.type == AiProviderType.POLLINATIONS) {
+                "Sem chave ativa: o Raphael está no modo gratuito Pollinations. Adicione uma chave Gemini ou escolha outro provedor abaixo."
+            } else {
+                "Provedor ativo: ${primaryCardOption.chipLabel}. Ao guardar uma chave, o Raphael testa e seleciona automaticamente o melhor modelo disponível na sua conta."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = Color(0xFFA0A8B8),
             lineHeight = 20.sp
@@ -302,18 +326,7 @@ fun ChaveScreen(
             lineHeight = 20.sp
         )
 
-        if (selectedOption.type != AiProviderType.GEMINI_REST && selectedOption.type != AiProviderType.POLLINATIONS) {
-            Spacer(modifier = Modifier.height(12.dp))
-            val curKey = keyFor(selectedOption.type)
-            KeyPillRow(
-                label = selectedOption.chipLabel,
-                maskedValue = maskApiKey(curKey),
-                hasKey = curKey.isNotBlank(),
-                actionLabel = if (curKey.isNotBlank()) "Substituir" else "Adicionar",
-                testTag = "chave_selected_provider_pill",
-                onClick = { editingProvider = selectedOption.type }
-            )
-        }
+        // Selected provider key pill is already shown prominently in "Sua chave principal" above.
 
         // Active current model row + live /models discovery picker
         if (selectedOption.type != AiProviderType.POLLINATIONS) {

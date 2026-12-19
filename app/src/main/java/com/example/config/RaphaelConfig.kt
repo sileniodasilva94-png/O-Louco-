@@ -103,7 +103,7 @@ data class RaphaelSettings(
     val voiceOutputEnabled: Boolean = true,
     // Natural crisp Portuguese tone (0.72 distorted voices; 0.94 sounds clean and slightly deep!)
     val voicePitch: Float = 0.94f,
-    val voiceRate: Float = 1.0f,
+    val voiceRate: Float = 1.10f,
     val hologramPalette: HologramThemePalette = HologramThemePalette.CYAN_CORE,
     val confirmSensitiveActions: Boolean = true,
     val autoSpeakResponses: Boolean = true,
@@ -172,7 +172,7 @@ class RaphaelConfig(private val context: Context) {
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
         val VOICE_OUTPUT_ENABLED = booleanPreferencesKey("voice_output_enabled")
         val VOICE_PITCH = floatPreferencesKey("voice_pitch_v2")
-        val VOICE_RATE = floatPreferencesKey("voice_rate_v2")
+        val VOICE_RATE = floatPreferencesKey("voice_rate_v3")
         val HOLOGRAM_PALETTE = stringPreferencesKey("hologram_palette")
         val CONFIRM_SENSITIVE = booleanPreferencesKey("confirm_sensitive_actions")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_responses")
@@ -226,7 +226,7 @@ class RaphaelConfig(private val context: Context) {
             udioApiKey = sanitizeApiKey(prefs[Keys.UDIO_API_KEY] ?: ""),
             klingApiKey = sanitizeApiKey(prefs[Keys.KLING_API_KEY] ?: ""),
             runwayApiKey = sanitizeApiKey(prefs[Keys.RUNWAY_API_KEY] ?: ""),
-            pollinationsApiKey = prefs[Keys.POLLINATIONS_KEY] ?: "",
+            pollinationsApiKey = sanitizeApiKey(prefs[Keys.POLLINATIONS_KEY] ?: ""),
             pollinationsTextModel = prefs[Keys.POLLINATIONS_TEXT_MODEL] ?: "openai",
             pollinationsImageModel = prefs[Keys.POLLINATIONS_IMAGE_MODEL] ?: "flux",
             thirdPartyName = prefs[Keys.THIRD_PARTY_NAME] ?: "Provedor Externo",
@@ -246,7 +246,7 @@ class RaphaelConfig(private val context: Context) {
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
             voiceOutputEnabled = prefs[Keys.VOICE_OUTPUT_ENABLED] ?: true,
             voicePitch = prefs[Keys.VOICE_PITCH] ?: 0.94f,
-            voiceRate = prefs[Keys.VOICE_RATE] ?: 1.0f,
+            voiceRate = prefs[Keys.VOICE_RATE] ?: 1.10f,
             hologramPalette = runCatching { HologramThemePalette.valueOf(paletteName) }
                 .getOrDefault(HologramThemePalette.CYAN_CORE),
             confirmSensitiveActions = prefs[Keys.CONFIRM_SENSITIVE] ?: true,
@@ -323,7 +323,7 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.WAKE_WORD_ENABLED] = updated.wakeWordEnabled
             prefs[Keys.VOICE_OUTPUT_ENABLED] = updated.voiceOutputEnabled
             prefs[Keys.VOICE_PITCH] = updated.voicePitch.coerceIn(0.6f, 1.3f)
-            prefs[Keys.VOICE_RATE] = updated.voiceRate.coerceIn(0.65f, 1.45f)
+            prefs[Keys.VOICE_RATE] = updated.voiceRate.coerceIn(0.7f, 1.6f)
             prefs[Keys.HOLOGRAM_PALETTE] = updated.hologramPalette.name
             prefs[Keys.CONFIRM_SENSITIVE] = updated.confirmSensitiveActions
             prefs[Keys.AUTO_SPEAK] = updated.autoSpeakResponses
