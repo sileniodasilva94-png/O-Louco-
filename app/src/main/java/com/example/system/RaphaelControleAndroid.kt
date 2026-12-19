@@ -30,6 +30,7 @@ import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
+import android.telephony.SmsManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.R
@@ -356,25 +357,101 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
 
     override fun openPhoneDialer(number: String?): ActionExecutionResult {
         val cleanNum = number?.filter { it.isDigit() || it == '+' }.orEmpty()
+        if (cleanNum.length >= 3 && hasPermission(Manifest.permission.CALL_PHONE)) {
+            val callIntent = Intent(Intent.ACTION_CALL, Uri.parse("tel:$cleanNum")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val direct = startSafely(
+                callIntent,
+                "A ligar diretamente para $cleanNum.",
+                "Chamada"
+            )
+            if (direct.success) return direct
+        }
         val uri = if (cleanNum.isNotBlank()) Uri.parse("tel:$cleanNum") else Uri.parse("tel:")
+        val extraHint = if (cleanNum.length >= 3 && !hasPermission(Manifest.permission.CALL_PHONE)) {
+            " (Conceda permissão de Telefone uma vez para ligar sem tocar.)"
+        } else {
+            ""
+        }
         return startSafely(
             Intent(Intent.ACTION_DIAL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            if (cleanNum.isNotBlank()) "Marcador telefónico preparado para $cleanNum." else "Aplicação de telefone aberta.",
+            if (cleanNum.isNotBlank()) "Marcador preparado para $cleanNum.$extraHint" else "Aplicação de telefone aberta.",
             "Telefone"
         )
     }
 
     override fun prepareSms(number: String, body: String): ActionExecutionResult {
-        val cleanNum = number.filter { it.isDigit() || it == '+' }.ifBlank { number }
-        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(cleanNum)}")).apply {
+        val cleanNum = number.filter { it.isDigit() || it == '+' }
+        val targetForDisplay = cleanNum.ifBlank { number }
+
+        // 1. Send SMS silently in the background WITHOUT opening the Messages app!
+        if (cleanNum.length >= 6 && body.isNotBlank() && hasPermission(Manifest.permission.SEND_SMS)) {
+            val sent = runCatching {
+                val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    context.getSystemService(SmsManager::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getDefault()
+                }
+                val parts = smsManager.divideMessage(body.trim())
+                if (parts.size > 1) {
+                    smsManager.sendMultipartTextMessage(cleanNum, null, parts, null, null)
+                } else {
+                    smsManager.sendTextMessage(cleanNum, null, body.trim(), null, null)
+                }
+                true
+            }.getOrDefault(false)
+            if (sent) {
+                return ActionExecutionResult(true, "SMS enviado diretamente em segundo plano para $cleanNum.")
+            }
+        }
+
+        // 2. If user has a replyable SMS notification matching the target, reply without opening app
+        if (body.isNotBlank() && RaphaelNotificationStore.isEnabled(context)) {
+            val notif = RaphaelNotificationStore.findLatestReplyable(number.substringBefore("(").trim())
+            if (notif != null) {
+                val replyRes = RaphaelNotificationStore.sendReply(context, notif.key, body)
+                if (replyRes.success) {
+                    return ActionExecutionResult(true, "Mensagem enviada diretamente para ${notif.title} sem abrir a app.")
+                }
+            }
+        }
+
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(targetForDisplay)}")).apply {
             if (body.isNotBlank()) putExtra("sms_body", body)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return startSafely(intent, "Mensagem SMS preparada para $cleanNum.", "Mensagens")
+        val hint = if (!hasPermission(Manifest.permission.SEND_SMS) && body.isNotBlank()) {
+            " (Conceda permissão de SMS uma vez para enviar sem abrir a app.)"
+        } else {
+            ""
+        }
+        return startSafely(intent, "Mensagem SMS preparada para $targetForDisplay.$hint", "Mensagens")
     }
 
     override fun openWhatsAppChat(target: String, message: String): ActionExecutionResult {
+        val cleanName = target.substringBefore("(").trim()
         val digits = target.filter { it.isDigit() }
+
+        // 1. Send directly in the background via RemoteInput if there is an active notification!
+        if (message.isNotBlank() && RaphaelNotificationStore.isEnabled(context)) {
+            val notifByName = if (cleanName.isNotBlank()) RaphaelNotificationStore.findLatestReplyable(cleanName) else null
+            val notifByDigits = if (notifByName == null && digits.length >= 6) {
+                RaphaelNotificationStore.findLatestReplyable(digits.takeLast(6))
+            } else null
+            val matchedNotif = notifByName ?: notifByDigits
+            if (matchedNotif != null) {
+                val replyRes = RaphaelNotificationStore.sendReply(context, matchedNotif.key, message)
+                if (replyRes.success) {
+                    return ActionExecutionResult(
+                        true,
+                        "Mensagem enviada diretamente para ${matchedNotif.title} (${matchedNotif.appName}) sem abrir a app!"
+                    )
+                }
+            }
+        }
+
         val encodedMsg = Uri.encode(message)
         if (digits.length >= 7) {
             val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=$encodedMsg")

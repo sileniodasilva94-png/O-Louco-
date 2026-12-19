@@ -105,7 +105,7 @@ data class RaphaelSettings(
     val voicePitch: Float = 0.94f,
     val voiceRate: Float = 1.18f,
     val hologramPalette: HologramThemePalette = HologramThemePalette.CYAN_CORE,
-    val confirmSensitiveActions: Boolean = true,
+    val confirmSensitiveActions: Boolean = false,
     val autoSpeakResponses: Boolean = true,
     val roboticVoiceEnabled: Boolean = false,
     val voiceCaptureMode: VoiceCaptureMode = VoiceCaptureMode.VOSK_OFFLINE,
@@ -174,7 +174,7 @@ class RaphaelConfig(private val context: Context) {
         val VOICE_PITCH = floatPreferencesKey("voice_pitch_v2")
         val VOICE_RATE = floatPreferencesKey("voice_rate_v4")
         val HOLOGRAM_PALETTE = stringPreferencesKey("hologram_palette")
-        val CONFIRM_SENSITIVE = booleanPreferencesKey("confirm_sensitive_actions")
+        val CONFIRM_SENSITIVE = booleanPreferencesKey("confirm_sensitive_actions_v2")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_responses")
         val ROBOTIC_VOICE = booleanPreferencesKey("robotic_voice_dsp_v2")
         val VOICE_CAPTURE_MODE = stringPreferencesKey("voice_capture_mode")
@@ -249,7 +249,7 @@ class RaphaelConfig(private val context: Context) {
             voiceRate = prefs[Keys.VOICE_RATE] ?: 1.18f,
             hologramPalette = runCatching { HologramThemePalette.valueOf(paletteName) }
                 .getOrDefault(HologramThemePalette.CYAN_CORE),
-            confirmSensitiveActions = prefs[Keys.CONFIRM_SENSITIVE] ?: true,
+            confirmSensitiveActions = prefs[Keys.CONFIRM_SENSITIVE] ?: false,
             autoSpeakResponses = prefs[Keys.AUTO_SPEAK] ?: true,
             roboticVoiceEnabled = prefs[Keys.ROBOTIC_VOICE] ?: false,
             voiceCaptureMode = runCatching { VoiceCaptureMode.valueOf(captureModeName) }

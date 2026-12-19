@@ -342,6 +342,16 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     @Volatile
     private var lastUtteranceId: String? = null
     @Volatile
+    private var activeSpeechSessionId: Long = 0L
+    private val speechQueueLock = Any()
+    private val pendingSpeechChunks = ArrayDeque<String>()
+    @Volatile
+    private var currentSpeechPitch: Float = 0.94f
+    @Volatile
+    private var currentSpeechRate: Float = 1.18f
+    @Volatile
+    private var pendingCloudRemainder: String = ""
+    @Volatile
     private var lastVoskNormalized: String = ""
     @Volatile
     private var lastVoskAtMs: Long = 0L
@@ -550,6 +560,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     isSpeakingNow = true
+                    resetChunkWatchdog()
                     RaphaelVoiceBus.update {
                         it.copy(
                             phase = HologramPhase.SPEAKING,
@@ -566,7 +577,13 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                         return
                     }
                     if (utteranceId != null && utteranceId != lastUtteranceId) return
-                    mainHandler.post { finishSpeakingAndResume() }
+                    mainHandler.post {
+                        if (hasMoreSpeechChunks()) {
+                            speakNextQueuedChunk()
+                        } else {
+                            finishSpeakingAndResume()
+                        }
+                    }
                 }
 
                 @Deprecated("Deprecated in Java")
@@ -628,6 +645,116 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun hasMoreSpeechChunks(): Boolean = synchronized(speechQueueLock) {
+        pendingSpeechChunks.isNotEmpty()
+    }
+
+    private fun clearSpeechQueue() {
+        synchronized(speechQueueLock) {
+            pendingSpeechChunks.clear()
+        }
+        pendingCloudRemainder = ""
+    }
+
+    private fun resetChunkWatchdog(timeoutMs: Long = 32_000L) {
+        speechWatchdogJob?.cancel()
+        val sessionId = activeSpeechSessionId
+        speechWatchdogJob = serviceScope.launch {
+            delay(timeoutMs)
+            if (isSpeakingNow && activeSpeechSessionId == sessionId) {
+                if (hasMoreSpeechChunks()) {
+                    speakNextQueuedChunk()
+                } else {
+                    finishSpeakingAndResume()
+                }
+            }
+        }
+    }
+
+    private fun speakNextQueuedChunk() {
+        val nextChunk = synchronized(speechQueueLock) {
+            if (pendingSpeechChunks.isEmpty()) null else pendingSpeechChunks.removeFirst()
+        }
+        if (nextChunk == null) {
+            finishSpeakingAndResume()
+            return
+        }
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            finishSpeakingAndResume()
+            return
+        }
+        val uttId = "raphael_s${activeSpeechSessionId}_${System.nanoTime()}"
+        lastUtteranceId = uttId
+        isSpeakingNow = true
+        resetChunkWatchdog()
+        val speakParams = Bundle().apply {
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+        }
+        val res = runCatching {
+            engine.speak(nextChunk, TextToSpeech.QUEUE_FLUSH, speakParams, uttId)
+        }.getOrDefault(TextToSpeech.ERROR)
+        if (res != TextToSpeech.SUCCESS) {
+            // Skip a bad chunk instead of aborting the whole reply
+            if (hasMoreSpeechChunks()) {
+                mainHandler.postDelayed({ speakNextQueuedChunk() }, 60L)
+            } else {
+                finishSpeakingAndResume()
+            }
+        }
+    }
+
+    private fun startChunkedLocalSpeech(
+        chunks: List<String>,
+        pitch: Float,
+        rate: Float,
+        statusLabel: String = "RAPHAEL a responder por voz..."
+    ) {
+        if (chunks.isEmpty()) {
+            finishSpeakingAndResume()
+            return
+        }
+        activeSpeechSessionId++
+        currentSpeechPitch = pitch.coerceIn(0.5f, 1.4f)
+        currentSpeechRate = rate.coerceIn(0.6f, 1.8f)
+        tts?.setPitch(currentSpeechPitch)
+        tts?.setSpeechRate(currentSpeechRate)
+        synchronized(speechQueueLock) {
+            pendingSpeechChunks.clear()
+            chunks.forEach { pendingSpeechChunks.addLast(it) }
+        }
+        RaphaelVoiceBus.update {
+            it.copy(
+                phase = HologramPhase.SPEAKING,
+                statusExplanation = statusLabel
+            )
+        }
+        speakNextQueuedChunk()
+    }
+
+    private fun handleCloudMediaCompleted(uttId: String, settings: RaphaelSettings) {
+        if (uttId != lastUtteranceId) return
+        val remainder = pendingCloudRemainder.trim()
+        pendingCloudRemainder = ""
+        if (remainder.isNotBlank() && ttsReady) {
+            val remainderChunks = prepareSpeechChunks(remainder)
+            if (remainderChunks.isNotEmpty()) {
+                mainHandler.post {
+                    val preferredLocale = localeForTag(settings.languageTag)
+                    applyBestAvailableTtsLocale(preferredLocale, settings.languageTag, force = false)
+                    startChunkedLocalSpeech(
+                        remainderChunks,
+                        settings.voicePitch,
+                        settings.voiceRate,
+                        "RAPHAEL a continuar leitura..."
+                    )
+                }
+                return
+            }
+        }
+        finishSpeakingAndResume()
+    }
+
     private fun handleTtsError(utteranceId: String?) {
         val robotEntry = if (utteranceId != null) pendingRobotFiles.remove(utteranceId) else null
         if (robotEntry != null) {
@@ -638,7 +765,13 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
         if (utteranceId != null && utteranceId != lastUtteranceId) return
         mainHandler.post {
+            // Advance past any failing chunk so the rest of the reply is ALWAYS read!
+            if (hasMoreSpeechChunks()) {
+                speakNextQueuedChunk()
+                return@post
+            }
             speechWatchdogJob?.cancel()
+            speechWatchdogJob = null
             isSpeakingNow = false
             RaphaelVoiceBus.markSpeechFinished()
             if (continuousMode && !userPausedListening && !pausedForDialog) {
@@ -655,6 +788,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun finishSpeakingAndResume() {
+        clearSpeechQueue()
         speechWatchdogJob?.cancel()
         speechWatchdogJob = null
         isSpeakingNow = false
@@ -750,38 +884,23 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun speakPlainFallbackRobotic(text: String, pitch: Float = 0.72f, rate: Float = 1.02f) {
-        val uttId = "raphael_fb_${System.currentTimeMillis()}"
-        lastUtteranceId = uttId
         val chunks = prepareSpeechChunks(text)
-        if (chunks.isEmpty()) {
-            finishSpeakingAndResume()
-            return
-        }
-        tts?.setPitch(pitch.coerceIn(0.5f, 1.4f))
-        tts?.setSpeechRate(rate.coerceIn(0.6f, 1.5f))
-        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
-        var anyQueued = false
-        chunks.forEachIndexed { idx, chunk ->
-            val mode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-            val id = if (idx == chunks.lastIndex) uttId else "${uttId}_$idx"
-            val res = tts?.speak(chunk, mode, params, id) ?: TextToSpeech.ERROR
-            if (res == TextToSpeech.SUCCESS) anyQueued = true
-        }
-        if (!anyQueued) {
-            finishSpeakingAndResume()
-        }
+        startChunkedLocalSpeech(chunks, pitch, rate, "RAPHAEL a responder por voz...")
     }
 
     private suspend fun tryPlayNeuralTts(rawText: String, settings: RaphaelSettings, uttId: String): Boolean {
         val endpoint = settings.ttsApiEndpoint.trim()
         val apiKey = settings.ttsApiKey.trim()
         if (!settings.neuralTtsEnabled || !endpoint.startsWith("https://")) return false
+        val maxLen = 600
+        val snippet = rawText.take(maxLen).trim()
+        pendingCloudRemainder = if (rawText.length > maxLen) rawText.substring(maxLen).trim() else ""
 
         val audioFile = withContext(Dispatchers.IO) {
             runCatching {
                 val payload = JSONObject().apply {
                     put("model", settings.ttsModel.trim().ifBlank { "tts-1" })
-                    put("input", rawText.take(600))
+                    put("input", snippet)
                     if (settings.ttsVoiceId.isNotBlank()) put("voice", settings.ttsVoiceId.trim())
                 }.toString()
                 val reqBuilder = Request.Builder()
@@ -826,7 +945,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     runCatching { mp.release() }
                     if (robotPlayer === mp) robotPlayer = null
                     runCatching { audioFile.delete() }
-                    if (uttId == lastUtteranceId) finishSpeakingAndResume()
+                    if (uttId == lastUtteranceId) handleCloudMediaCompleted(uttId, settings)
                 }
                 setOnErrorListener { mp, _, _ ->
                     runCatching { mp.release() }
@@ -854,24 +973,15 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun speakInternal(rawText: String) {
+        clearSpeechQueue()
+        activeSpeechSessionId++
         isSpeakingNow = true
         mainHandler.removeCallbacks(pendingRestartRunnable)
         dspWatchdogJob?.cancel()
         speechWatchdogJob?.cancel()
         pauseAllAudioCaptureForSpeech()
-
-        // Safety watchdog: never let a dropped TTS/MediaPlayer callback freeze the mic forever
-        val estimatedMs = (rawText.length * 55L).coerceIn(7_000L, 42_000L)
-        speechWatchdogJob = serviceScope.launch {
-            delay(estimatedMs)
-            if (isSpeakingNow) {
-                isSpeakingNow = false
-                RaphaelVoiceBus.markSpeechFinished()
-                if (continuousMode && !userPausedListening && !pausedForDialog) {
-                    scheduleMicRestart(900L)
-                }
-            }
-        }
+        // Per-chunk watchdog starts generously (32s) and resets on EVERY chunk so long replies NEVER stop early!
+        resetChunkWatchdog(32_000L)
 
         serviceScope.launch {
             val settings = config.currentSettings()
@@ -976,43 +1086,13 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 return@launch
             }
 
-            // 3. INSTANT DEFAULT PATH: direct tts.speak() with deep crisp JARVIS pitch & zero delay!
-            val baseId = System.currentTimeMillis()
-            lastUtteranceId = "raphael_${baseId}_${chunks.lastIndex}"
-            RaphaelVoiceBus.update {
-                it.copy(
-                    phase = HologramPhase.SPEAKING,
-                    statusExplanation = "RAPHAEL a responder por voz..."
-                )
-            }
-
-            val speakParams = Bundle().apply {
-                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-            }
-
-            var failed = false
-            chunks.forEachIndexed { idx, chunk ->
-                val queueMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-                val uttId = "raphael_${baseId}_$idx"
-                val res = tts?.speak(chunk, queueMode, speakParams, uttId) ?: TextToSpeech.ERROR
-                if (res == TextToSpeech.ERROR) {
-                    failed = true
-                }
-            }
-
-            if (failed) {
-                isSpeakingNow = false
-                if (continuousMode) {
-                    startVoiceEngines(forceRestart = true)
-                } else {
-                    RaphaelVoiceBus.update {
-                        it.copy(
-                            phase = HologramPhase.IDLE,
-                            statusExplanation = "Motor de voz indisponível. Abra 'Definições de Voz Android' na aba IAs."
-                        )
-                    }
-                }
-            }
+            // 3. INSTANT SEQUENTIAL PATH: reads EVERY SINGLE CHUNK in full with zero drops & zero early cutoff!
+            startChunkedLocalSpeech(
+                chunks = chunks,
+                pitch = pitch,
+                rate = rate,
+                statusLabel = "RAPHAEL a responder por voz..."
+            )
         }
     }
 
@@ -1024,8 +1104,10 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         val apiKey = settings.elevenLabsApiKey.trim()
         val voiceId = settings.elevenLabsVoiceId.trim().ifBlank { "pNInz6obpgDQGcFmaJgB" }
         if (apiKey.isEmpty()) return false
-        val snippet = text.take(450).trim()
+        val maxLen = 450
+        val snippet = text.take(maxLen).trim()
         if (snippet.isBlank()) return false
+        pendingCloudRemainder = if (text.length > maxLen) text.substring(maxLen).trim() else ""
 
         val audioFile = withContext(Dispatchers.IO) {
             runCatching {
@@ -1069,7 +1151,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     runCatching { mp.release() }
                     if (robotPlayer === mp) robotPlayer = null
                     runCatching { audioFile.delete() }
-                    if (uttId == lastUtteranceId) finishSpeakingAndResume()
+                    if (uttId == lastUtteranceId) handleCloudMediaCompleted(uttId, settings)
                 }
                 setOnErrorListener { mp, _, _ ->
                     runCatching { mp.release() }
@@ -1099,8 +1181,10 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         uttId: String,
         settings: RaphaelSettings
     ): Boolean {
-        val snippet = text.take(240).trim()
+        val maxLen = 240
+        val snippet = text.take(maxLen).trim()
         if (snippet.isBlank()) return false
+        pendingCloudRemainder = if (text.length > maxLen) text.substring(maxLen).trim() else ""
 
         val encoded = runCatching { URLEncoder.encode(snippet, "UTF-8") }.getOrNull() ?: return false
         val url = when (engineOption) {
@@ -1156,7 +1240,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     runCatching { mp.release() }
                     if (robotPlayer === mp) robotPlayer = null
                     runCatching { audioFile.delete() }
-                    if (uttId == lastUtteranceId) finishSpeakingAndResume()
+                    if (uttId == lastUtteranceId) handleCloudMediaCompleted(uttId, settings)
                 }
                 setOnErrorListener { mp, _, _ ->
                     runCatching { mp.release() }
@@ -1232,8 +1316,11 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         val cleaned = rawText
             .replace(Regex("```[\\s\\S]*?```"), ". Código apresentado no ecrã. ")
             .replace(Regex("https?://\\S+"), "")
-            .replace(Regex("[*#_`~>|]"), " ")
             .replace(Regex("\\[([^\\]]+)]\\([^)]+\\)"), "$1")
+            .replace(Regex("\\n+"), ". ")
+            .replace(Regex("[•▪◦◆►▸*#_`~>|]"), " ")
+            .replace(Regex("[\\uD83C-\\uDBFF\\uDC00-\\uDFFF]+"), " ")
+            .replace(Regex("\\s*\\.\\s*\\.+"), ". ")
             .replace(Regex("\\s+"), " ")
             .trim()
 
@@ -1286,6 +1373,8 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun stopSpeakingInternal() {
+        clearSpeechQueue()
+        activeSpeechSessionId++
         dspWatchdogJob?.cancel()
         dspWatchdogJob = null
         speechWatchdogJob?.cancel()
@@ -1978,9 +2067,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         override fun onBeginningOfSpeech() {
             if (myGen != engineGeneration.get()) return
             lastMicActivityAtMs = System.currentTimeMillis()
-            if (isSpeakingNow || tts?.isSpeaking == true) {
-                stopSpeakingInternal()
-            }
+            // NEVER let speaker echo interrupt RAPHAEL while it is reading a reply aloud!
         }
 
         override fun onRmsChanged(rmsdB: Float) {

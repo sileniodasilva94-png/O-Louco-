@@ -289,7 +289,7 @@ fun SettingsSubView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Confirmar ações sensíveis (Chamadas/SMS)", modifier = Modifier.weight(1f))
+                        Text("Pedir confirmação antes de ligar/enviar mensagens", modifier = Modifier.weight(1f))
                         Switch(
                             checked = settings.confirmSensitiveActions,
                             onCheckedChange = onUpdateConfirmSensitive

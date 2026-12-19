@@ -309,7 +309,7 @@ class RaphaelAI(
                             target = rest
                         )
                     } else {
-                        deviceController.openPhoneDialer(rest)
+                        actionFeedbacks.add(deviceController.openPhoneDialer(rest).message)
                     }
                 }
                 "SMS" -> if (rest.isNotBlank()) {
@@ -327,7 +327,7 @@ class RaphaelAI(
                                 payload = body
                             )
                         } else {
-                            deviceController.prepareSms(target, body)
+                            actionFeedbacks.add(deviceController.prepareSms(target, body).message)
                         }
                     }
                 }
@@ -345,7 +345,7 @@ class RaphaelAI(
                             payload = body
                         )
                     } else {
-                        deviceController.openWhatsAppChat(target, body)
+                        actionFeedbacks.add(deviceController.openWhatsAppChat(target, body).message)
                     }
                 }
                 "EMAIL" -> if (rest.isNotBlank()) {
@@ -363,7 +363,7 @@ class RaphaelAI(
                             payload = "$subject|||$body"
                         )
                     } else {
-                        deviceController.composeEmail(to, subject, body)
+                        actionFeedbacks.add(deviceController.composeEmail(to, subject, body).message)
                     }
                 }
             }
