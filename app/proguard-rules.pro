@@ -19,3 +19,12 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# JNA & Vosk offline speech recognition rules
+-keep class com.sun.jna.** { *; }
+-dontwarn com.sun.jna.**
+-keepclassmembers class * extends com.sun.jna.* {
+    public static native *;
+}
+-keep class org.vosk.** { *; }
+-dontwarn java.awt.**

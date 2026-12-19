@@ -82,9 +82,11 @@ import com.example.ui.theme.ElevatedHoloSurface
 import com.example.ui.theme.HoloAmber
 import com.example.ui.theme.HoloEmerald
 import com.example.ui.theme.HoloPanelBorder
+import com.example.voice.VoskManagerState
 
 enum class SistemaSection(val label: String) {
     MEMORIA("Memória"),
+    OFFLINE("Offline & Voz"),
     CONTROLOS("Controlos"),
     DISPOSITIVO("Dispositivo"),
     PERMISSOES("Permissões"),
@@ -116,7 +118,15 @@ fun SistemaScreen(
     onUpdateVoiceCaptureMode: (VoiceCaptureMode) -> Unit,
     onUpdatePalette: (HologramThemePalette) -> Unit,
     onUpdateConfirmSensitive: (Boolean) -> Unit,
-    onUpdateShowInstallBanner: (Boolean) -> Unit
+    onUpdateShowInstallBanner: (Boolean) -> Unit,
+    voskState: VoskManagerState = VoskManagerState(),
+    onToggleOfflineMode: (Boolean) -> Unit = {},
+    onDownloadVoskModel: (String) -> Unit = {},
+    onCancelVoskDownload: () -> Unit = {},
+    onDeleteVoskModel: (String) -> Unit = {},
+    onSelectVoskModel: (String) -> Unit = {},
+    onTestOfflineVoiceCapture: () -> Unit = {},
+    onTestOfflineSpeechOutput: () -> Unit = {}
 ) {
     var section by remember { mutableStateOf(SistemaSection.MEMORIA) }
 
@@ -161,6 +171,18 @@ fun SistemaScreen(
                 memories = memories,
                 onSave = onSaveMemory,
                 onDelete = onDeleteMemory
+            )
+
+            SistemaSection.OFFLINE -> OfflineModeSubView(
+                settings = settings,
+                voskState = voskState,
+                onToggleOfflineMode = onToggleOfflineMode,
+                onDownloadModel = onDownloadVoskModel,
+                onCancelDownload = onCancelVoskDownload,
+                onDeleteModel = onDeleteVoskModel,
+                onSelectModel = onSelectVoskModel,
+                onTestOfflineVoiceCapture = onTestOfflineVoiceCapture,
+                onTestOfflineSpeechOutput = onTestOfflineSpeechOutput
             )
 
             SistemaSection.CONTROLOS -> ControlsSubView(

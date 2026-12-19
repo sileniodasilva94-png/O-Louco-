@@ -58,6 +58,7 @@ import com.example.ui.RaphaelViewModel
 import com.example.ui.screens.AiHubScreen
 import com.example.ui.screens.ChaveScreen
 import com.example.ui.screens.HojeScreen
+import com.example.ui.screens.OfflineModeScreen
 import com.example.ui.screens.RaphaelHubScreen
 import com.example.ui.screens.SistemaScreen
 import com.example.ui.screens.StudioScreen
@@ -77,6 +78,7 @@ sealed class RaphaelDestination(
     data object Studio : RaphaelDestination("studio", "Criação", Icons.Default.AutoAwesome)
     data object Sistema : RaphaelDestination("sistema", "Sistema", Icons.Default.Tune)
     data object Chave : RaphaelDestination("chave", "Chave", Icons.Default.Key)
+    data object Offline : RaphaelDestination("offline", "Offline", Icons.Default.GraphicEq)
 }
 
 class MainActivity : ComponentActivity() {
@@ -103,6 +105,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
+    val voskState by viewModel.voskState.collectAsStateWithLifecycle()
     val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
     val memories by viewModel.memories.collectAsStateWithLifecycle()
     val agendaEvents by viewModel.agendaEvents.collectAsStateWithLifecycle()
@@ -295,7 +298,9 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                     viewModel.executeDeviceAction { viewModel.deviceController.openAppPermissionSettings() }
                                 },
                                 onDismissInstallSetup = { viewModel.updateHideInstallSetupBanner(true) },
-                                onOpenChaveScreen = { navController.navigate(RaphaelDestination.Chave.route) }
+                                onOpenChaveScreen = { navController.navigate(RaphaelDestination.Chave.route) },
+                                voskState = voskState,
+                                onOpenOfflineScreen = { navController.navigate(RaphaelDestination.Offline.route) }
                             )
                         }
 
@@ -350,6 +355,28 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onTestActiveProvider = viewModel::testActiveProvider,
                                 onDiagnoseAllKeys = viewModel::runKeyDiagnostics,
                                 onOpenAiCatalog = { navigateTo(RaphaelDestination.AiHub) }
+                            )
+                        }
+
+                        composable(RaphaelDestination.Offline.route) {
+                            OfflineModeScreen(
+                                settings = settings,
+                                voskState = voskState,
+                                onBack = { navController.popBackStack() },
+                                onToggleOfflineMode = viewModel::toggleOfflineAiMode,
+                                onDownloadModel = viewModel::downloadVoskModel,
+                                onCancelDownload = viewModel::cancelVoskDownload,
+                                onDeleteModel = viewModel::deleteVoskModel,
+                                onSelectModel = viewModel::selectVoskModelId,
+                                onTestOfflineVoiceCapture = {
+                                    viewModel.onHologramTapped(hasMicPermission) {
+                                        singlePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                    navController.popBackStack()
+                                },
+                                onTestOfflineSpeechOutput = {
+                                    viewModel.speakText("Sistemas offline prontos, ${settings.userTitle}. Voz local operacional sem internet.")
+                                }
                             )
                         }
 
@@ -440,7 +467,22 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onUpdateVoiceCaptureMode = viewModel::updateVoiceCaptureMode,
                                 onUpdatePalette = viewModel::updatePalette,
                                 onUpdateConfirmSensitive = viewModel::updateConfirmSensitive,
-                                onUpdateShowInstallBanner = { show -> viewModel.updateHideInstallSetupBanner(!show) }
+                                onUpdateShowInstallBanner = { show -> viewModel.updateHideInstallSetupBanner(!show) },
+                                voskState = voskState,
+                                onToggleOfflineMode = viewModel::toggleOfflineAiMode,
+                                onDownloadVoskModel = viewModel::downloadVoskModel,
+                                onCancelVoskDownload = viewModel::cancelVoskDownload,
+                                onDeleteVoskModel = viewModel::deleteVoskModel,
+                                onSelectVoskModel = viewModel::selectVoskModelId,
+                                onTestOfflineVoiceCapture = {
+                                    viewModel.onHologramTapped(hasMicPermission) {
+                                        singlePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                    navigateTo(RaphaelDestination.Raphael)
+                                },
+                                onTestOfflineSpeechOutput = {
+                                    viewModel.speakText("Sistemas offline prontos, ${settings.userTitle}. Voz local operacional sem internet.")
+                                }
                             )
                         }
                     }

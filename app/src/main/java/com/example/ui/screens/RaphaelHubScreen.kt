@@ -101,6 +101,7 @@ import com.example.ui.theme.HoloEmerald
 import com.example.ui.theme.HoloPanelBorder
 import com.example.voice.HologramPhase
 import com.example.voice.VoiceEngineState
+import com.example.voice.VoskManagerState
 
 @Composable
 fun RaphaelHubScreen(
@@ -126,7 +127,9 @@ fun RaphaelHubScreen(
     onOpenBatterySettings: () -> Unit,
     onOpenAppPermissions: () -> Unit,
     onDismissInstallSetup: () -> Unit,
-    onOpenChaveScreen: () -> Unit = {}
+    onOpenChaveScreen: () -> Unit = {},
+    voskState: VoskManagerState = VoskManagerState(),
+    onOpenOfflineScreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -266,46 +269,104 @@ fun RaphaelHubScreen(
                 settings.activeProvider.displayName
             }
             val hasActiveKey = activeKeyRaw.isNotBlank()
-            Surface(
-                onClick = onOpenChaveScreen,
-                shape = RoundedCornerShape(14.dp),
-                color = ElevatedHoloSurface,
-                border = BorderStroke(1.dp, if (hasActiveKey) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else HoloPanelBorder),
+            val voskReady = voskState.installedModelIds.isNotEmpty()
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 3.dp)
-                    .testTag("home_chave_pill")
+                    .padding(horizontal = 14.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
+                Surface(
+                    onClick = onOpenChaveScreen,
+                    shape = RoundedCornerShape(14.dp),
+                    color = ElevatedHoloSurface,
+                    border = BorderStroke(1.dp, if (hasActiveKey) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else HoloPanelBorder),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .weight(1.15f)
+                        .testTag("home_chave_pill")
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = Icons.Default.Key,
-                            contentDescription = "Chave API",
-                            tint = if (hasActiveKey) HoloEmerald else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = Icons.Default.Key,
+                                contentDescription = "Chave API",
+                                tint = if (hasActiveKey) HoloEmerald else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (hasActiveKey) "$activeLabel · ${maskApiKey(activeKeyRaw)}"
+                                else "$activeLabel · Grátis",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (hasActiveKey) "$activeLabel · ${maskApiKey(activeKeyRaw)}"
-                            else "$activeLabel · Grátis (sem chave)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = if (hasActiveKey) "Trocar" else "Chave",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onOpenOfflineScreen,
+                    shape = RoundedCornerShape(14.dp),
+                    color = when {
+                        settings.offlineAiMode -> HoloEmerald.copy(alpha = 0.16f)
+                        voskReady -> ElevatedHoloSurface
+                        else -> HoloAmber.copy(alpha = 0.12f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            settings.offlineAiMode -> HoloEmerald
+                            voskReady -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            else -> HoloAmber.copy(alpha = 0.65f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .weight(0.85f)
+                        .testTag("home_offline_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.RecordVoiceOver,
+                            contentDescription = "IA Offline e Voz Própria",
+                            tint = when {
+                                settings.offlineAiMode || voskReady -> HoloEmerald
+                                else -> HoloAmber
+                            },
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = when {
+                                voskState.downloadingModelId != null -> "Vosk ${(voskState.progress * 100).toInt()}%"
+                                settings.offlineAiMode -> "Offline ON"
+                                voskReady -> "Vosk OK"
+                                else -> "Baixar Voz"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when {
+                                settings.offlineAiMode || voskReady -> HoloEmerald
+                                else -> HoloAmber
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (hasActiveKey) "Substituir" else "Chave",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
                 }
             }
 
@@ -427,9 +488,11 @@ fun RaphaelHubScreen(
 
                     val phaseLabel = when {
                         isBusy -> "A PROCESSAR"
+                        voiceState.phase == HologramPhase.LISTENING && voiceState.usingVoskOffline -> "A ESCUTAR • VOSK OFFLINE"
                         voiceState.phase == HologramPhase.LISTENING -> "A ESCUTAR"
                         voiceState.phase == HologramPhase.SPEAKING -> "A FALAR"
                         voiceState.phase == HologramPhase.SUSPENDED -> "SUSPENSO"
+                        settings.offlineAiMode -> "MODO 100% OFFLINE"
                         else -> "EM ESPERA"
                     }
                     Row(
@@ -585,23 +648,27 @@ fun RaphaelHubScreen(
                         }
                     }
 
-                    // Reliable system voice intent backup button
+                    // Backup voice button: uses Vosk offline directly when ready, or system voice dialog
                     IconButton(
                         onClick = {
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, settings.languageTag)
-                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Raphael (ex.: abrir WhatsApp, conta uma piada)...")
+                            if (settings.offlineAiMode || voskState.installedModelIds.isNotEmpty()) {
+                                onTapHologram()
+                            } else {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, settings.languageTag)
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Raphael (ex.: abrir WhatsApp, conta uma piada)...")
+                                }
+                                runCatching { voiceIntentLauncher.launch(intent) }
+                                    .onFailure { onOpenOfflineScreen() }
                             }
-                            runCatching { voiceIntentLauncher.launch(intent) }
-                                .onFailure { onTapHologram() }
                         },
                         modifier = Modifier.testTag("voice_intent_backup_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.RecordVoiceOver,
-                            contentDescription = "Ditado de voz do sistema (online/offline)",
-                            tint = HoloEmerald
+                            contentDescription = if (voskState.installedModelIds.isNotEmpty()) "Falar offline com Vosk" else "Ditado de voz alternativo",
+                            tint = if (voskState.installedModelIds.isNotEmpty()) HoloEmerald else HoloAmber
                         )
                     }
 

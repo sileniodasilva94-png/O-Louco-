@@ -84,6 +84,7 @@ data class VoiceEngineState(
     val isMicrophoneActive: Boolean = false,
     val isLockscreenWakeHeld: Boolean = false,
     val usingIndependentAudioCore: Boolean = true,
+    val usingVoskOffline: Boolean = false,
     val wakeWordActive: Boolean = false,
     val audioLevel: Float = 0f,
     val partialTranscript: String = "",
@@ -241,6 +242,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     @Volatile
     private var cachedWakeWordEnabled = false
     private var audioMonitorJob: Job? = null
+    private var voskJob: Job? = null
 
     private val pendingRestartRunnable = Runnable {
         if (continuousMode && !isSpeakingNow) {
@@ -251,6 +253,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     override fun onCreate() {
         super.onCreate()
         config = RaphaelConfig(applicationContext)
+        VoskOfflineSpeechManager.refreshInstalled(applicationContext)
         ensureChannel()
         tts = TextToSpeech(applicationContext, this)
         RaphaelVoiceBus.update { it.copy(isServiceRunning = true) }
@@ -297,6 +300,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         releaseLockscreenWakeLock()
         stopVoiceEngines("Serviço vocal encerrado.")
         releaseRobotPlayer()
+        VoskOfflineSpeechManager.releaseModel()
         runCatching { File(cacheDir, "tts").deleteRecursively() }
         tts?.stop()
         tts?.shutdown()
@@ -306,6 +310,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 isServiceRunning = false,
                 isMicrophoneActive = false,
                 isLockscreenWakeHeld = false,
+                usingVoskOffline = false,
                 phase = HologramPhase.IDLE
             )
         }
@@ -644,7 +649,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             //    or Keyless Cloud Natural Portuguese Voices (StreamElements / Google Translate TTS),
             //    ALWAYS falling back instantly to local Android HD Portuguese voice if anything fails!
             val selectedEngine = settings.keylessVoiceEngine
-            if (selectedEngine != KeylessVoiceEngine.ANDROID_LOCAL && isNetworkAvailable()) {
+            if (!settings.offlineAiMode && selectedEngine != KeylessVoiceEngine.ANDROID_LOCAL && isNetworkAvailable()) {
                 val cloudId = "raphael_cloud_${System.currentTimeMillis()}"
                 lastUtteranceId = cloudId
                 val fallbackOrder = buildList {
@@ -1079,20 +1084,47 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         serviceScope.launch {
             val settings = config.currentSettings()
             cachedWakeWordEnabled = settings.wakeWordEnabled
+            val online = isNetworkAvailable() && !settings.offlineAiMode
+            val voskModelId = VoskOfflineSpeechManager.firstAvailableModelId(applicationContext, settings.voskModelId)
             val firebaseReady = isFirebaseReady(applicationContext)
             val recognizerAvailable = SpeechRecognizer.isRecognitionAvailable(this@RaphaelVoiceService)
-            val preferAudioRecord = settings.voiceCaptureMode == VoiceCaptureMode.INDEPENDENT_AUDIO &&
-                firebaseReady && isNetworkAvailable()
 
-            if (preferAudioRecord) {
+            val shouldUseVosk = voskModelId != null && (
+                settings.offlineAiMode ||
+                    !online ||
+                    settings.voiceCaptureMode == VoiceCaptureMode.VOSK_OFFLINE
+                )
+            val preferAudioRecord = !settings.offlineAiMode &&
+                settings.voiceCaptureMode == VoiceCaptureMode.INDEPENDENT_AUDIO &&
+                firebaseReady && online
+
+            if (shouldUseVosk) {
+                stopSystemRecognizerOnly()
+                audioMonitorJob?.cancel()
+                audioMonitorJob = null
+                startVoskOfflineEngine(forceRestart, voskModelId!!)
+            } else if (preferAudioRecord) {
+                voskJob?.cancel()
+                voskJob = null
                 stopSystemRecognizerOnly()
                 startIndependentContinuousAudioEngine(forceRestart)
             } else if (recognizerAvailable) {
-                // Works ONLINE and OFFLINE on 32-bit Android phones with zero Firebase dependency!
+                voskJob?.cancel()
+                voskJob = null
                 audioMonitorJob?.cancel()
                 audioMonitorJob = null
-                startOfflineSystemRecognizerLoop(forceRestart, settings.languageTag, preferOffline = !isNetworkAvailable())
-            } else if (firebaseReady && isNetworkAvailable()) {
+                if (!online && voskModelId == null) {
+                    RaphaelVoiceBus.update {
+                        it.copy(
+                            usingVoskOffline = false,
+                            statusExplanation = "Sem internet: baixe a Voz Offline Própria (Vosk ~31 MB) no botão Offline."
+                        )
+                    }
+                }
+                startOfflineSystemRecognizerLoop(forceRestart, settings.languageTag, preferOffline = !online)
+            } else if (firebaseReady && online) {
+                voskJob?.cancel()
+                voskJob = null
                 stopSystemRecognizerOnly()
                 startIndependentContinuousAudioEngine(forceRestart)
             } else {
@@ -1100,7 +1132,8 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     it.copy(
                         phase = HologramPhase.SUSPENDED,
                         isMicrophoneActive = false,
-                        statusExplanation = "Toque no botão de Voz Google ao lado do microfone ou instale os pacotes de voz do Android."
+                        usingVoskOffline = false,
+                        statusExplanation = "Baixe o motor de Voz Offline Própria (Vosk ~31 MB) no painel Offline para falar sem internet."
                     )
                 }
             }
@@ -1416,6 +1449,166 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun startVoskOfflineEngine(forceRestart: Boolean, modelId: String) {
+        if (isSpeakingNow) return
+        if (forceRestart) {
+            voskJob?.cancel()
+            voskJob = null
+        } else if (voskJob?.isActive == true) {
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            return
+        }
+
+        val spec = VoskOfflineSpeechManager.modelSpecFor(modelId)
+        RaphaelVoiceBus.update {
+            it.copy(
+                phase = HologramPhase.LISTENING,
+                isMicrophoneActive = true,
+                usingIndependentAudioCore = true,
+                usingVoskOffline = true,
+                partialTranscript = "",
+                statusExplanation = "A iniciar voz offline própria (${spec.shortLabel})..."
+            )
+        }
+        promoteToForeground("Voz offline própria (Vosk) ativa")
+
+        voskJob = serviceScope.launch(Dispatchers.IO) {
+            val recognizer = VoskOfflineSpeechManager.createRecognizer(applicationContext, modelId, 16000f)
+            if (recognizer == null) {
+                RaphaelVoiceBus.update {
+                    it.copy(
+                        phase = HologramPhase.SUSPENDED,
+                        isMicrophoneActive = false,
+                        usingVoskOffline = false,
+                        statusExplanation = "Falha ao carregar o modelo Vosk offline. Tente baixar novamente."
+                    )
+                }
+                return@launch
+            }
+
+            val sampleRate = 16000
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) {
+                runCatching { recognizer.close() }
+                return@launch
+            }
+            val recorder = createBestAudioRecord(sampleRate, maxOf(minBuf * 2, 8192))
+            if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { recognizer.close() }
+                recorder?.release()
+                RaphaelVoiceBus.update {
+                    it.copy(
+                        phase = HologramPhase.SUSPENDED,
+                        isMicrophoneActive = false,
+                        usingVoskOffline = false,
+                        statusExplanation = "Microfone indisponível no momento. Feche outras apps de áudio."
+                    )
+                }
+                return@launch
+            }
+
+            val buffer = ShortArray(2048)
+            val byteBuffer = ByteArray(4096)
+            val modeText = if (directPushToTalk) {
+                "Voz offline Vosk (${spec.shortLabel}) a ouvir — fale agora..."
+            } else {
+                "Voz offline Vosk (${spec.shortLabel}) ativa — sem internet!"
+            }
+            RaphaelVoiceBus.update {
+                it.copy(
+                    phase = HologramPhase.LISTENING,
+                    isMicrophoneActive = true,
+                    usingVoskOffline = true,
+                    statusExplanation = modeText
+                )
+            }
+
+            try {
+                recorder.startRecording()
+                while (isActive && !isSpeakingNow && (continuousMode || directPushToTalk)) {
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (read <= 0) {
+                        delay(15)
+                        continue
+                    }
+
+                    var sumSq = 0.0
+                    for (i in 0 until read) {
+                        val s = buffer[i]
+                        sumSq += s.toDouble() * s.toDouble()
+                        byteBuffer[i * 2] = (s.toInt() and 0xFF).toByte()
+                        byteBuffer[i * 2 + 1] = ((s.toInt() shr 8) and 0xFF).toByte()
+                    }
+                    val rms = sqrt(sumSq / read)
+                    val level = (rms / 5000.0).toFloat().coerceIn(0f, 1f)
+                    RaphaelVoiceBus.update { it.copy(audioLevel = level) }
+
+                    val finalized = recognizer.acceptWaveForm(byteBuffer, read * 2)
+                    if (finalized) {
+                        val json = runCatching { JSONObject(recognizer.result) }.getOrNull()
+                        val spoken = json?.optString("text")?.trim().orEmpty()
+                        RaphaelVoiceBus.update { it.copy(partialTranscript = "") }
+                        if (spoken.isNotBlank()) {
+                            val wasDirect = directPushToTalk
+                            directPushToTalk = false
+                            val lower = spoken.lowercase(Locale.ROOT)
+                            val hasWake = lower.contains("raphael") || lower.contains("rafael") || lower.contains("rapha") || lower.contains("rafa")
+                            if (wasDirect || !continuousMode || hasWake || !cachedWakeWordEnabled) {
+                                val cleaned = spoken.replace(Regex("(?i)\\b(ei|oi|ola|olá)?\\s*(raphael|rafael|rapha|rafa)\\b[,:\\s]*"), "").trim()
+                                val finalText = cleaned.ifBlank { spoken }
+                                RaphaelVoiceBus.emitCommand(RecognizedCommandEvent(finalText, fromWakeWord = hasWake))
+                                if (!continuousMode) break
+                            } else {
+                                RaphaelVoiceBus.update {
+                                    it.copy(statusExplanation = "Vosk ouviu \"$spoken\" (diga \"Rapha\" ou \"Raphael\").")
+                                }
+                            }
+                        }
+                    } else {
+                        val pJson = runCatching { JSONObject(recognizer.partialResult) }.getOrNull()
+                        val partial = pJson?.optString("partial")?.trim().orEmpty()
+                        if (partial.isNotBlank()) {
+                            RaphaelVoiceBus.update { it.copy(partialTranscript = partial) }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                if (!isSpeakingNow) {
+                    RaphaelVoiceBus.update {
+                        it.copy(
+                            phase = HologramPhase.SUSPENDED,
+                            isMicrophoneActive = false,
+                            usingVoskOffline = false,
+                            statusExplanation = "Escuta offline interrompida. Toque no holograma para retomar."
+                        )
+                    }
+                }
+            } finally {
+                runCatching {
+                    recorder.stop()
+                    recorder.release()
+                }
+                runCatching { recognizer.close() }
+                if (!continuousMode && !isSpeakingNow) {
+                    RaphaelVoiceBus.update {
+                        it.copy(
+                            phase = HologramPhase.IDLE,
+                            isMicrophoneActive = false,
+                            audioLevel = 0f,
+                            partialTranscript = ""
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     private fun stopSystemRecognizerOnly() {
         mainHandler.post {
             isRecognizerActive = false
@@ -1430,6 +1623,8 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     private fun pauseAllAudioCaptureForSpeech() {
         audioMonitorJob?.cancel()
         audioMonitorJob = null
+        voskJob?.cancel()
+        voskJob = null
         isRecognizerActive = false
         runCatching { speechRecognizer?.cancel() }
         RaphaelVoiceBus.update { it.copy(isMicrophoneActive = false, audioLevel = 0f, partialTranscript = "") }
@@ -1439,6 +1634,8 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         mainHandler.removeCallbacks(pendingRestartRunnable)
         audioMonitorJob?.cancel()
         audioMonitorJob = null
+        voskJob?.cancel()
+        voskJob = null
         mainHandler.post {
             isRecognizerActive = false
             runCatching {
@@ -1450,6 +1647,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 it.copy(
                     phase = if (isSpeakingNow) HologramPhase.SPEAKING else HologramPhase.IDLE,
                     isMicrophoneActive = false,
+                    usingVoskOffline = false,
                     audioLevel = 0f,
                     partialTranscript = "",
                     statusExplanation = reason

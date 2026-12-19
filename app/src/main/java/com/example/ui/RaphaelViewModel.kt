@@ -11,6 +11,7 @@ import com.example.ai.CurrentModelDefaults
 import com.example.ai.KeylessArea
 import com.example.ai.LiveModelDiscovery
 import com.example.ai.MissionStep
+import com.example.ai.OfflineBrainEngine
 import com.example.ai.OfflineComandos
 import com.example.ai.RaphaelAI
 import com.example.ai.RaphaelAgent
@@ -45,6 +46,8 @@ import com.example.voice.HologramPhase
 import com.example.voice.RaphaelVoiceBus
 import com.example.voice.RaphaelVoiceService
 import com.example.voice.VoiceEngineState
+import com.example.voice.VoskManagerState
+import com.example.voice.VoskOfflineSpeechManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -73,6 +76,10 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         notificationReader = notificationReader,
         memoryRepository = memoryRepository
     )
+    private val offlineBrainEngine = OfflineBrainEngine(
+        memoryRepository = memoryRepository,
+        secretaryManager = secretaria
+    )
     private val raphaelAI = RaphaelAI(
         config = config,
         memoryRepository = memoryRepository,
@@ -81,13 +88,15 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         deviceController = deviceController,
         secretaryManager = secretaria,
         mapsNavigator = mapsNavigator,
-        notificationReader = notificationReader
+        notificationReader = notificationReader,
+        offlineBrainEngine = offlineBrainEngine
     )
 
     val settings: StateFlow<RaphaelSettings> = config.settingsFlow.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), RaphaelSettings()
     )
     val voiceState: StateFlow<VoiceEngineState> = RaphaelVoiceBus.state
+    val voskState: StateFlow<VoskManagerState> = VoskOfflineSpeechManager.state
     val chatMessages: StateFlow<List<ChatMessageEntity>> = memoryRepository.chatHistory.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
@@ -158,6 +167,7 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
+            VoskOfflineSpeechManager.refreshInstalled(context)
             raphaelAI.initialize()
             refreshDeviceState()
             if (memoryRepository.getRecentChatSnapshot(1).isEmpty()) {
@@ -604,6 +614,65 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 "Configuração de instalação reativada no ecrã inicial."
             }
+        }
+    }
+
+    fun toggleOfflineAiMode(enabled: Boolean) {
+        viewModelScope.launch {
+            config.updateSettings {
+                it.copy(
+                    offlineAiMode = enabled,
+                    voiceCaptureMode = if (enabled) VoiceCaptureMode.VOSK_OFFLINE else it.voiceCaptureMode
+                )
+            }
+            if (deviceController.hasPermission(android.Manifest.permission.RECORD_AUDIO)) {
+                RaphaelVoiceService.startContinuous(context)
+            }
+            val hasVosk = VoskOfflineSpeechManager.hasAnyInstalledModel(context)
+            _statusToast.value = when {
+                enabled && hasVosk -> "Modo 100% Offline ATIVADO (Voz Vosk + IA Local + TTS Local)."
+                enabled -> "Modo 100% Offline ATIVADO! Baixe a Voz Vosk (~31 MB) para falar sem internet."
+                else -> "Modo Online reativado (com fallback automático offline)."
+            }
+        }
+    }
+
+    fun selectVoskModelId(modelId: String) {
+        viewModelScope.launch {
+            config.updateSettings { it.copy(voskModelId = modelId, voiceCaptureMode = VoiceCaptureMode.VOSK_OFFLINE) }
+            if (VoskOfflineSpeechManager.isModelInstalled(context, modelId) &&
+                deviceController.hasPermission(android.Manifest.permission.RECORD_AUDIO)
+            ) {
+                RaphaelVoiceService.startContinuous(context)
+            }
+            val spec = VoskOfflineSpeechManager.modelSpecFor(modelId)
+            _statusToast.value = "Idioma da voz offline definido: ${spec.label}"
+        }
+    }
+
+    fun downloadVoskModel(modelId: String) {
+        viewModelScope.launch {
+            val res = VoskOfflineSpeechManager.downloadAndInstallModel(context, modelId)
+            res.onSuccess { msg ->
+                config.updateSettings { it.copy(voskModelId = modelId, voiceCaptureMode = VoiceCaptureMode.VOSK_OFFLINE) }
+                _statusToast.value = msg
+                if (deviceController.hasPermission(android.Manifest.permission.RECORD_AUDIO)) {
+                    RaphaelVoiceService.startContinuous(context)
+                }
+            }.onFailure { err ->
+                _statusToast.value = err.localizedMessage ?: "Erro ao baixar o pacote de voz offline."
+            }
+        }
+    }
+
+    fun cancelVoskDownload() {
+        VoskOfflineSpeechManager.cancelActiveDownload()
+    }
+
+    fun deleteVoskModel(modelId: String) {
+        viewModelScope.launch {
+            VoskOfflineSpeechManager.deleteModel(context, modelId)
+            _statusToast.value = "Pacote de voz offline removido."
         }
     }
 

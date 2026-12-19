@@ -24,7 +24,8 @@ class RaphaelAI(
     private val deviceController: DeviceController,
     private val secretaryManager: SecretaryManager,
     private val mapsNavigator: MapsNavigator,
-    private val notificationReader: NotificationReader? = null
+    private val notificationReader: NotificationReader? = null,
+    private val offlineBrainEngine: OfflineBrainEngine? = null
 ) {
     private val _missionSteps = MutableStateFlow<List<MissionStep>>(emptyList())
     val missionSteps: StateFlow<List<MissionStep>> = _missionSteps.asStateFlow()
@@ -116,7 +117,27 @@ class RaphaelAI(
             }
         }
 
-        // 2. Delegate to Central AI Orchestrator (Gemini + automatic Pollinations fallback)
+        // 2. Completely offline AI brain (when Offline Mode is forced OR device has no internet)
+        val isDeviceOffline = deviceController.getTelemetry().networkStatus.contains("Sem ligação", ignoreCase = true)
+        if ((settings.offlineAiMode || isDeviceOffline) && offlineBrainEngine != null) {
+            _missionSteps.value = emptyList()
+            val offlineOut = offlineBrainEngine.respond(
+                userInput = trimmed,
+                settings = settings,
+                forcedAgent = forcedAgent,
+                isForcedOfflineMode = settings.offlineAiMode
+            )
+            memoryRepository.addChatMessage(
+                role = "RAPHAEL",
+                content = offlineOut.text,
+                agentTag = offlineOut.primaryAgent.title.uppercase(),
+                providerTag = offlineOut.providerName,
+                mediaStatus = offlineOut.mediaStatus
+            )
+            return offlineOut
+        }
+
+        // 3. Delegate to Central AI Orchestrator (Gemini / user keys / keyless fallback)
         _missionSteps.value = emptyList()
         val rawOutput = orchestrator.processTextOrMission(
             userInput = trimmed,
@@ -126,7 +147,7 @@ class RaphaelAI(
         )
         _geminiDemoNoticeVisible.value = rawOutput.isDemoNotice
 
-        // 3. Parse & execute any [ACAO:...] phone tasks emitted by the AI model
+        // 4. Parse & execute any [ACAO:...] phone tasks emitted by the AI model
         val executedOutput = executeAiActionTags(rawOutput, settings)
 
         memoryRepository.addChatMessage(

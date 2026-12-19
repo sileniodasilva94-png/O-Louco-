@@ -47,6 +47,7 @@ enum class HologramThemePalette(val label: String, val hex: String) {
 }
 
 enum class VoiceCaptureMode(val label: String) {
+    VOSK_OFFLINE("Voz Offline Própria (Vosk)"),
     INDEPENDENT_AUDIO("Núcleo Independente (Audio + Gemini)"),
     SYSTEM_OFFLINE_FALLBACK("Motor do Sistema se Offline")
 }
@@ -101,7 +102,9 @@ data class RaphaelSettings(
     val confirmSensitiveActions: Boolean = true,
     val autoSpeakResponses: Boolean = true,
     val roboticVoiceEnabled: Boolean = false,
-    val voiceCaptureMode: VoiceCaptureMode = VoiceCaptureMode.SYSTEM_OFFLINE_FALLBACK,
+    val voiceCaptureMode: VoiceCaptureMode = VoiceCaptureMode.VOSK_OFFLINE,
+    val offlineAiMode: Boolean = false,
+    val voskModelId: String = "pt",
     val hideInstallSetupBanner: Boolean = false
 )
 
@@ -157,6 +160,8 @@ class RaphaelConfig(private val context: Context) {
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_responses")
         val ROBOTIC_VOICE = booleanPreferencesKey("robotic_voice_dsp_v2")
         val VOICE_CAPTURE_MODE = stringPreferencesKey("voice_capture_mode")
+        val OFFLINE_AI_MODE = booleanPreferencesKey("offline_ai_mode")
+        val VOSK_MODEL_ID = stringPreferencesKey("vosk_model_id")
         val HIDE_INSTALL_SETUP_BANNER = booleanPreferencesKey("hide_install_setup_banner")
     }
 
@@ -166,7 +171,7 @@ class RaphaelConfig(private val context: Context) {
             .getOrDefault(AiProviderType.POLLINATIONS)
         val voiceEngineName = prefs[Keys.KEYLESS_VOICE_ENGINE] ?: KeylessVoiceEngine.STREAMELEMENTS_PT_BR.name
         val paletteName = prefs[Keys.HOLOGRAM_PALETTE] ?: HologramThemePalette.CYAN_CORE.name
-        val captureModeName = prefs[Keys.VOICE_CAPTURE_MODE] ?: VoiceCaptureMode.SYSTEM_OFFLINE_FALLBACK.name
+        val captureModeName = prefs[Keys.VOICE_CAPTURE_MODE] ?: VoiceCaptureMode.VOSK_OFFLINE.name
         return RaphaelSettings(
             userTitle = prefs[Keys.USER_TITLE] ?: "Monarca das Sombras",
             languageTag = prefs[Keys.LANGUAGE_TAG] ?: "pt-PT",
@@ -219,7 +224,9 @@ class RaphaelConfig(private val context: Context) {
             autoSpeakResponses = prefs[Keys.AUTO_SPEAK] ?: true,
             roboticVoiceEnabled = prefs[Keys.ROBOTIC_VOICE] ?: false,
             voiceCaptureMode = runCatching { VoiceCaptureMode.valueOf(captureModeName) }
-                .getOrDefault(VoiceCaptureMode.SYSTEM_OFFLINE_FALLBACK),
+                .getOrDefault(VoiceCaptureMode.VOSK_OFFLINE),
+            offlineAiMode = prefs[Keys.OFFLINE_AI_MODE] ?: false,
+            voskModelId = prefs[Keys.VOSK_MODEL_ID] ?: "pt",
             hideInstallSetupBanner = prefs[Keys.HIDE_INSTALL_SETUP_BANNER] ?: false
         )
     }
@@ -281,6 +288,8 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.AUTO_SPEAK] = updated.autoSpeakResponses
             prefs[Keys.ROBOTIC_VOICE] = updated.roboticVoiceEnabled
             prefs[Keys.VOICE_CAPTURE_MODE] = updated.voiceCaptureMode.name
+            prefs[Keys.OFFLINE_AI_MODE] = updated.offlineAiMode
+            prefs[Keys.VOSK_MODEL_ID] = updated.voskModelId.ifBlank { "pt" }
             prefs[Keys.HIDE_INSTALL_SETUP_BANNER] = updated.hideInstallSetupBanner
         }
     }
