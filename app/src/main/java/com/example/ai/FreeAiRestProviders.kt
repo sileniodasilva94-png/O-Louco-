@@ -7,6 +7,7 @@ import android.util.Base64
 import com.example.config.AiProviderType
 import com.example.config.RaphaelSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -17,10 +18,258 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
 
 /**
- * Direct Google Gemini REST API provider (Google AI Studio API key).
- * Works cleanly on ANY side-loaded APK with ZERO Firebase initialization required.
+ * Pure KEYLESS helper engines so every area has 2+ real working fallbacks
+ * without requiring ANY API keys from the user:
+ *  - Pollinations multi-model text (openai, mistral, llama, deepseek, qwen-coder)
+ *  - Pollinations multi-model image (flux, turbo)
+ *  - AI Horde anonymous crowd-GPU image generation (key = "0000000000")
+ *  - MyMemory free keyless translation API
+ */
+object KeylessAiEngines {
+
+    suspend fun generatePollinationsText(
+        client: OkHttpClient,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        history: List<Pair<String, String>>
+    ): AiTextResult = withContext(Dispatchers.IO) {
+        val label = "Pollinations ($model)"
+        try {
+            val messages = JSONArray().apply {
+                put(JSONObject().apply {
+                    put("role", "system")
+                    put("content", systemPrompt)
+                })
+                history.takeLast(6).forEach { (role, content) ->
+                    if (content.isNotBlank()) {
+                        put(JSONObject().apply {
+                            put("role", if (role == "USER") "user" else "assistant")
+                            put("content", content)
+                        })
+                    }
+                }
+                put(JSONObject().apply {
+                    put("role", "user")
+                    put("content", userPrompt)
+                })
+            }
+
+            val bodyJson = JSONObject().apply {
+                put("model", model)
+                put("messages", messages)
+                put("temperature", 0.7)
+            }.toString()
+
+            val postReq = Request.Builder()
+                .url("https://text.pollinations.ai/openai")
+                .addHeader("User-Agent", "RaphaelAI/1.0")
+                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            client.newCall(postReq).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.isSuccessful && raw.isNotBlank()) {
+                    val extracted = parseOpenAiMessage(raw)
+                    if (extracted.isNotBlank()) {
+                        return@withContext AiTextResult(true, extracted, label)
+                    }
+                }
+            }
+
+            // GET fallback with explicit model
+            val encPrompt = URLEncoder.encode(userPrompt.take(1200), "UTF-8")
+            val encSystem = URLEncoder.encode(systemPrompt.take(400), "UTF-8")
+            val encModel = URLEncoder.encode(model, "UTF-8")
+            val getReq = Request.Builder()
+                .url("https://text.pollinations.ai/$encPrompt?model=$encModel&system=$encSystem")
+                .addHeader("User-Agent", "RaphaelAI/1.0")
+                .get()
+                .build()
+
+            client.newCall(getReq).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty().trim()
+                if (resp.isSuccessful && raw.isNotBlank()) {
+                    AiTextResult(true, raw, label)
+                } else {
+                    AiTextResult(false, "", label, errorMessage = "HTTP ${resp.code}")
+                }
+            }
+        } catch (e: Exception) {
+            AiTextResult(false, "", label, errorMessage = e.localizedMessage ?: "Sem ligação")
+        }
+    }
+
+    suspend fun generatePollinationsImage(
+        client: OkHttpClient,
+        prompt: String,
+        model: String
+    ): AiImageResult = withContext(Dispatchers.IO) {
+        val label = "Pollinations ($model)"
+        try {
+            val encoded = URLEncoder.encode(prompt.trim().take(400), "UTF-8")
+            val encModel = URLEncoder.encode(model, "UTF-8")
+            val seed = (System.currentTimeMillis() % 999_999L)
+            val url = "https://image.pollinations.ai/prompt/$encoded?model=$encModel&width=768&height=768&nologo=true&seed=$seed"
+
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("User-Agent", "RaphaelAI/1.0")
+                .get()
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                val ct = resp.header("Content-Type").orEmpty()
+                if (resp.isSuccessful && ct.startsWith("image/")) {
+                    AiImageResult(
+                        success = true,
+                        imageUrl = url,
+                        statusLabel = "Imagem real gerada sem chave via $label",
+                        providerName = label
+                    )
+                } else {
+                    AiImageResult(false, null, "HTTP ${resp.code}", label, errorMessage = "HTTP ${resp.code}")
+                }
+            }
+        } catch (e: Exception) {
+            AiImageResult(false, null, "Erro de rede", label, errorMessage = e.localizedMessage)
+        }
+    }
+
+    /**
+     * AI Horde anonymous distributed image generation (public guest key 0000000000, zero signup!).
+     */
+    suspend fun generateAiHordeImage(
+        context: Context,
+        client: OkHttpClient,
+        prompt: String
+    ): AiImageResult = withContext(Dispatchers.IO) {
+        val label = "AI Horde (SDXL Anónimo)"
+        try {
+            val payload = JSONObject().apply {
+                put("prompt", "${prompt.trim().take(300)} ### blurry, low quality")
+                put("nsfw", false)
+                put("params", JSONObject().apply {
+                    put("steps", 20)
+                    put("width", 512)
+                    put("height", 512)
+                    put("cfg_scale", 7.0)
+                    put("sampler_name", "k_euler")
+                })
+            }.toString()
+
+            val submitReq = Request.Builder()
+                .url("https://aihorde.net/api/v2/generate/async")
+                .addHeader("apikey", "0000000000")
+                .addHeader("Client-Agent", "RaphaelAI:1.0:raphael")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            val jobId = client.newCall(submitReq).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext AiImageResult(false, null, "HTTP ${resp.code}", label)
+                JSONObject(resp.body?.string().orEmpty()).optString("id").trim()
+            }
+            if (jobId.isBlank()) {
+                return@withContext AiImageResult(false, null, "Fila indisponível", label)
+            }
+
+            // Poll up to ~28 seconds cleanly
+            for (attempt in 0..9) {
+                delay(2800L)
+                val statusReq = Request.Builder()
+                    .url("https://aihorde.net/api/v2/generate/status/$jobId")
+                    .addHeader("Client-Agent", "RaphaelAI:1.0:raphael")
+                    .get()
+                    .build()
+                val doneImgUrl = client.newCall(statusReq).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val json = JSONObject(resp.body?.string().orEmpty())
+                    val done = json.optBoolean("done", false)
+                    if (!done) return@use null
+                    val gens = json.optJSONArray("generations")
+                    if (gens != null && gens.length() > 0) {
+                        gens.getJSONObject(0).optString("img").trim()
+                    } else null
+                }
+                if (!doneImgUrl.isNullOrBlank()) {
+                    val savedUri = if (doneImgUrl.startsWith("http")) {
+                        doneImgUrl
+                    } else {
+                        // AI Horde sometimes returns base64 webp
+                        runCatching {
+                            val bytes = Base64.decode(doneImgUrl, Base64.DEFAULT)
+                            val dir = File(context.filesDir, "generated_images").apply { mkdirs() }
+                            val f = File(dir, "raphael_horde_${System.currentTimeMillis()}.webp")
+                            FileOutputStream(f).use { it.write(bytes) }
+                            Uri.fromFile(f).toString()
+                        }.getOrNull()
+                    }
+                    if (!savedUri.isNullOrBlank()) {
+                        return@withContext AiImageResult(
+                            success = true,
+                            imageUrl = savedUri,
+                            statusLabel = "Imagem real gerada sem chave via $label",
+                            providerName = label
+                        )
+                    }
+                    break
+                }
+            }
+            AiImageResult(false, null, "AI Horde demorou demasiado na fila", label)
+        } catch (e: Exception) {
+            AiImageResult(false, null, "Erro AI Horde", label, errorMessage = e.localizedMessage)
+        }
+    }
+
+    /**
+     * Free keyless translation via MyMemory public REST API.
+     */
+    suspend fun tryMyMemoryTranslation(
+        client: OkHttpClient,
+        userInput: String
+    ): AiTextResult? = withContext(Dispatchers.IO) {
+        val lower = userInput.lowercase()
+        val targetLang = when {
+            lower.contains("ingles") || lower.contains("inglês") || lower.contains("english") -> "en"
+            lower.contains("espanhol") || lower.contains("spanish") -> "es"
+            lower.contains("frances") || lower.contains("francês") || lower.contains("french") -> "fr"
+            lower.contains("alemao") || lower.contains("alemão") -> "de"
+            lower.contains("italiano") -> "it"
+            lower.contains("japones") || lower.contains("japonês") -> "ja"
+            lower.contains("portugues") || lower.contains("português") -> "pt"
+            else -> return@withContext null
+        }
+
+        val cleaned = userInput
+            .replace(Regex("(?i)(traduz|traduza|traduzir)(\\s+(isto|isso|para|em))?\\s*(ingles|inglês|espanhol|frances|francês|alemao|alemão|italiano|japones|japonês|portugues|português)?[:\\s]*"), "")
+            .trim()
+        if (cleaned.length < 2 || cleaned.length > 420) return@withContext null
+
+        val sourceLang = if (targetLang == "pt") "en" else "pt"
+        runCatching {
+            val enc = URLEncoder.encode(cleaned, "UTF-8")
+            val req = Request.Builder()
+                .url("https://api.mymemory.translated.net/get?q=$enc&langpair=$sourceLang|$targetLang")
+                .addHeader("User-Agent", "RaphaelAI/1.0")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val translated = json.optJSONObject("responseData")?.optString("translatedText")?.trim().orEmpty()
+                if (translated.isNotBlank() && !translated.equals(cleaned, ignoreCase = true)) {
+                    AiTextResult(true, "Tradução ($targetLang):\n$translated", "MyMemory (Sem chave)")
+                } else null
+            }
+        }.getOrNull()
+    }
+}
+
+/**
+ * Direct Google Gemini REST provider kept only as optional fallback if user ever configured a key previously.
  */
 class GeminiRestProvider(
     private val context: Context,
@@ -39,20 +288,12 @@ class GeminiRestProvider(
         settings: RaphaelSettings
     ): AiTextResult = withContext(Dispatchers.IO) {
         val apiKey = settings.geminiApiKey.trim()
-        if (apiKey.isEmpty()) {
-            return@withContext AiTextResult(
-                success = false,
-                text = "",
-                providerName = displayName,
-                errorMessage = "Chave API do Google Gemini não configurada. Adicione em IAs."
-            )
-        }
+        if (apiKey.isEmpty()) return@withContext AiTextResult(false, "", displayName, errorMessage = "Sem chave.")
         val model = settings.geminiModel.trim().ifBlank { "gemini-2.5-flash" }
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-
         try {
             val contents = JSONArray().apply {
-                history.takeLast(8).forEach { (role, msg) ->
+                history.takeLast(6).forEach { (role, msg) ->
                     if (msg.isNotBlank()) {
                         put(JSONObject().apply {
                             put("role", if (role == "USER") "user" else "model")
@@ -65,141 +306,58 @@ class GeminiRestProvider(
                     put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
                 })
             }
-
             val payload = JSONObject().apply {
                 put("systemInstruction", JSONObject().apply {
                     put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
                 })
                 put("contents", contents)
-                put("generationConfig", JSONObject().apply {
-                    put("temperature", 0.7)
-                    put("maxOutputTokens", 1400)
-                })
             }.toString()
-
-            val req = Request.Builder()
-                .url(url)
-                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-
-            client.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val apiMsg = runCatching {
-                        JSONObject(raw).optJSONObject("error")?.optString("message")
-                    }.getOrNull().orEmpty()
-                    return@withContext AiTextResult(
-                        success = false,
-                        text = "",
-                        providerName = displayName,
-                        errorMessage = "Gemini HTTP ${resp.code}${if (apiMsg.isNotBlank()) ": $apiMsg" else "."}"
-                    )
-                }
-                val text = parseGeminiRestText(raw)
-                if (text.isNotBlank()) {
-                    AiTextResult(success = true, text = text, providerName = "$displayName ($model)")
-                } else {
-                    AiTextResult(
-                        success = false,
-                        text = "",
-                        providerName = displayName,
-                        errorMessage = "Gemini devolveu resposta vazia."
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            AiTextResult(
-                success = false,
-                text = "",
-                providerName = displayName,
-                errorMessage = "Falha de rede no Gemini: ${e.localizedMessage ?: "Erro desconhecido"}"
-            )
-        }
-    }
-
-    override suspend fun generateImage(
-        prompt: String,
-        settings: RaphaelSettings
-    ): AiImageResult {
-        return AiImageResult(
-            success = false,
-            imageUrl = null,
-            statusLabel = "A chave REST Gemini é usada para texto, código e visão; a imagem é gerada via Hugging Face ou Pollinations.",
-            providerName = displayName,
-            errorMessage = "Use Hugging Face ou Pollinations para imagem."
-        )
-    }
-
-    override suspend fun analyzeImage(
-        bitmap: Bitmap,
-        question: String,
-        settings: RaphaelSettings
-    ): AiTextResult = withContext(Dispatchers.IO) {
-        val apiKey = settings.geminiApiKey.trim()
-        if (apiKey.isEmpty()) {
-            return@withContext AiTextResult(
-                success = false,
-                text = "",
-                providerName = displayName,
-                errorMessage = "Chave API do Google Gemini não configurada."
-            )
-        }
-        val model = settings.geminiModel.trim().ifBlank { "gemini-2.5-flash" }
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-        try {
-            val scaled = scaleBitmapCompact(bitmap, 1024)
-            val baos = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
-            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-
-            val parts = JSONArray().apply {
-                put(JSONObject().put("text", question.ifBlank { "Analisa esta imagem em português com precisão." }))
-                put(JSONObject().put("inlineData", JSONObject().apply {
-                    put("mimeType", "image/jpeg")
-                    put("data", b64)
-                }))
-            }
-            val payload = JSONObject().apply {
-                put("contents", JSONArray().put(JSONObject().apply {
-                    put("role", "user")
-                    put("parts", parts)
-                }))
-            }.toString()
-
-            val req = Request.Builder()
-                .url(url)
-                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-
+            val req = Request.Builder().url(url).post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 val text = if (resp.isSuccessful) parseGeminiRestText(raw) else ""
-                if (text.isNotBlank()) {
-                    AiTextResult(success = true, text = text, providerName = displayName)
-                } else {
-                    AiTextResult(
-                        success = false,
-                        text = "",
-                        providerName = displayName,
-                        errorMessage = "Análise visual Gemini falhou (HTTP ${resp.code})."
-                    )
-                }
+                if (text.isNotBlank()) AiTextResult(true, text, displayName)
+                else AiTextResult(false, "", displayName, errorMessage = "HTTP ${resp.code}")
             }
         } catch (e: Exception) {
-            AiTextResult(
-                success = false,
-                text = "",
-                providerName = displayName,
-                errorMessage = "Erro visual Gemini: ${e.localizedMessage ?: "Erro desconhecido"}"
-            )
+            AiTextResult(false, "", displayName, errorMessage = e.localizedMessage)
         }
     }
+
+    override suspend fun generateImage(prompt: String, settings: RaphaelSettings): AiImageResult =
+        AiImageResult(false, null, "Use Pollinations ou AI Horde", displayName)
+
+    override suspend fun analyzeImage(bitmap: Bitmap, question: String, settings: RaphaelSettings): AiTextResult =
+        withContext(Dispatchers.IO) {
+            val apiKey = settings.geminiApiKey.trim()
+            if (apiKey.isEmpty()) return@withContext AiTextResult(false, "", displayName, errorMessage = "Sem chave.")
+            val model = settings.geminiModel.trim().ifBlank { "gemini-2.5-flash" }
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
+            try {
+                val scaled = scaleBitmapCompact(bitmap, 1024)
+                val baos = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+                val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                val parts = JSONArray().apply {
+                    put(JSONObject().put("text", question.ifBlank { "Analisa esta imagem em português." }))
+                    put(JSONObject().put("inlineData", JSONObject().apply {
+                        put("mimeType", "image/jpeg")
+                        put("data", b64)
+                    }))
+                }
+                val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts))).toString()
+                val req = Request.Builder().url(url).post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+                client.newCall(req).execute().use { resp ->
+                    val text = if (resp.isSuccessful) parseGeminiRestText(resp.body?.string().orEmpty()) else ""
+                    if (text.isNotBlank()) AiTextResult(true, text, displayName)
+                    else AiTextResult(false, "", displayName, errorMessage = "HTTP ${resp.code}")
+                }
+            } catch (e: Exception) {
+                AiTextResult(false, "", displayName, errorMessage = e.localizedMessage)
+            }
+        }
 }
 
-/**
- * Unified OpenAI-compatible REST provider supporting Groq, OpenRouter, Mistral, and Hugging Face.
- * For Hugging Face, also supports real FLUX.1-schnell image generation using the same free token!
- */
 class OpenAiCompatibleProvider(
     override val type: AiProviderType,
     override val displayName: String,
@@ -221,214 +379,63 @@ class OpenAiCompatibleProvider(
         settings: RaphaelSettings
     ): AiTextResult = withContext(Dispatchers.IO) {
         val apiKey = keySelector(settings).trim()
-        if (apiKey.isEmpty()) {
-            return@withContext AiTextResult(
-                success = false,
-                text = "",
-                providerName = displayName,
-                errorMessage = "Chave API de $displayName não configurada."
-            )
-        }
+        if (apiKey.isEmpty()) return@withContext AiTextResult(false, "", displayName, errorMessage = "Sem chave.")
         val model = modelSelector(settings).trim().ifBlank { defaultModel }
-
         try {
             val messages = JSONArray().apply {
-                put(JSONObject().apply {
-                    put("role", "system")
-                    put("content", systemPrompt)
-                })
-                history.takeLast(8).forEach { (role, content) ->
-                    if (content.isNotBlank()) {
-                        put(JSONObject().apply {
-                            put("role", if (role == "USER") "user" else "assistant")
-                            put("content", content)
-                        })
-                    }
+                put(JSONObject().put("role", "system").put("content", systemPrompt))
+                history.takeLast(6).forEach { (role, c) ->
+                    if (c.isNotBlank()) put(JSONObject().put("role", if (role == "USER") "user" else "assistant").put("content", c))
                 }
-                put(JSONObject().apply {
-                    put("role", "user")
-                    put("content", userPrompt)
-                })
+                put(JSONObject().put("role", "user").put("content", userPrompt))
             }
-
-            val body = JSONObject().apply {
-                put("model", model)
-                put("messages", messages)
-                put("temperature", 0.7)
-            }.toString()
-
-            val reqBuilder = Request.Builder()
-                .url(endpointUrl)
-                .addHeader("Authorization", "Bearer $apiKey")
-                .addHeader("Content-Type", "application/json")
+            val body = JSONObject().put("model", model).put("messages", messages).toString()
+            val req = Request.Builder().url(endpointUrl).addHeader("Authorization", "Bearer $apiKey")
                 .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            extraHeaders.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
-
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val apiMsg = runCatching {
-                        JSONObject(raw).optJSONObject("error")?.optString("message")
-                            ?: JSONObject(raw).optString("message")
-                    }.getOrNull().orEmpty()
-                    return@withContext AiTextResult(
-                        success = false,
-                        text = "",
-                        providerName = displayName,
-                        errorMessage = "$displayName HTTP ${resp.code}${if (apiMsg.isNotBlank()) ": $apiMsg" else "."}"
-                    )
-                }
-                val text = parseOpenAiMessage(raw)
-                if (text.isNotBlank()) {
-                    AiTextResult(success = true, text = text, providerName = displayName)
-                } else {
-                    AiTextResult(
-                        success = false,
-                        text = "",
-                        providerName = displayName,
-                        errorMessage = "$displayName devolveu resposta vazia."
-                    )
-                }
+            extraHeaders.forEach { (k, v) -> req.addHeader(k, v) }
+            client.newCall(req.build()).execute().use { resp ->
+                val text = if (resp.isSuccessful) parseOpenAiMessage(resp.body?.string().orEmpty()) else ""
+                if (text.isNotBlank()) AiTextResult(true, text, displayName)
+                else AiTextResult(false, "", displayName, errorMessage = "HTTP ${resp.code}")
             }
         } catch (e: Exception) {
-            AiTextResult(
-                success = false,
-                text = "",
-                providerName = displayName,
-                errorMessage = "Falha em $displayName: ${e.localizedMessage ?: "Erro desconhecido"}"
-            )
+            AiTextResult(false, "", displayName, errorMessage = e.localizedMessage)
         }
     }
 
-    override suspend fun generateImage(
-        prompt: String,
-        settings: RaphaelSettings
-    ): AiImageResult = withContext(Dispatchers.IO) {
-        if (type != AiProviderType.HUGGINGFACE || appContext == null) {
-            return@withContext AiImageResult(
-                success = false,
-                imageUrl = null,
-                statusLabel = "$displayName focado em texto/código.",
-                providerName = displayName,
-                errorMessage = "Geração de imagem não disponível neste provedor."
-            )
-        }
-        val apiKey = keySelector(settings).trim()
-        if (apiKey.isEmpty()) {
-            return@withContext AiImageResult(
-                success = false,
-                imageUrl = null,
-                statusLabel = "Token Hugging Face em falta.",
-                providerName = displayName,
-                errorMessage = "Adicione o token Hugging Face na aba IAs."
-            )
-        }
-        try {
-            val payload = JSONObject().put("inputs", prompt).toString()
-            val req = Request.Builder()
-                .url("https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell")
-                .addHeader("Authorization", "Bearer $apiKey")
-                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val contentType = resp.header("Content-Type").orEmpty()
-                val bytes = resp.body?.bytes()
-                if (resp.isSuccessful && bytes != null && bytes.isNotEmpty() && contentType.startsWith("image/")) {
-                    val dir = File(appContext.filesDir, "generated_images").apply { mkdirs() }
-                    val ext = if (contentType.contains("png")) "png" else "jpg"
-                    val out = File(dir, "raphael_hf_${System.currentTimeMillis()}.$ext")
-                    FileOutputStream(out).use { it.write(bytes) }
-                    AiImageResult(
-                        success = true,
-                        imageUrl = Uri.fromFile(out).toString(),
-                        statusLabel = "Imagem real gerada via Hugging Face (FLUX.1-schnell)",
-                        providerName = displayName
-                    )
-                } else {
-                    AiImageResult(
-                        success = false,
-                        imageUrl = null,
-                        statusLabel = "Falha FLUX Hugging Face (HTTP ${resp.code})",
-                        providerName = displayName,
-                        errorMessage = "HTTP ${resp.code}"
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            AiImageResult(
-                success = false,
-                imageUrl = null,
-                statusLabel = "Erro Hugging Face imagem",
-                providerName = displayName,
-                errorMessage = e.localizedMessage ?: "Erro desconhecido"
-            )
-        }
-    }
+    override suspend fun generateImage(prompt: String, settings: RaphaelSettings): AiImageResult =
+        AiImageResult(false, null, "Use Pollinations ou AI Horde", displayName)
 
-    override suspend fun analyzeImage(
-        bitmap: Bitmap,
-        question: String,
-        settings: RaphaelSettings
-    ): AiTextResult {
-        return AiTextResult(
-            success = false,
-            text = "",
-            providerName = displayName,
-            errorMessage = "Visão de fotos encaminhada automaticamente para Gemini ou Pollinations."
-        )
-    }
+    override suspend fun analyzeImage(bitmap: Bitmap, question: String, settings: RaphaelSettings): AiTextResult =
+        AiTextResult(false, "", displayName, errorMessage = "Use Pollinations Vision.")
 }
 
-private fun parseGeminiRestText(raw: String): String {
-    return try {
-        val json = JSONObject(raw)
-        val candidates = json.optJSONArray("candidates") ?: return ""
-        if (candidates.length() == 0) return ""
-        val parts = candidates.getJSONObject(0)
-            .optJSONObject("content")
-            ?.optJSONArray("parts") ?: return ""
-        val sb = StringBuilder()
+private fun parseGeminiRestText(raw: String): String = try {
+    val parts = JSONObject(raw).optJSONArray("candidates")?.optJSONObject(0)
+        ?.optJSONObject("content")?.optJSONArray("parts") ?: return ""
+    buildString {
         for (i in 0 until parts.length()) {
             val t = parts.getJSONObject(i).optString("text")
-            if (t.isNotBlank()) sb.append(t)
+            if (t.isNotBlank()) append(t)
         }
-        sb.toString().trim()
-    } catch (_: Exception) {
-        ""
-    }
-}
+    }.trim()
+} catch (_: Exception) { "" }
 
-private fun parseOpenAiMessage(raw: String): String {
-    return try {
-        val json = JSONObject(raw)
-        val choices = json.optJSONArray("choices") ?: return ""
-        if (choices.length() == 0) return ""
-        choices.getJSONObject(0)
-            .optJSONObject("message")
-            ?.optString("content")
-            ?.trim()
-            .orEmpty()
-    } catch (_: Exception) {
-        ""
-    }
-}
+private fun parseOpenAiMessage(raw: String): String = try {
+    JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)
+        ?.optJSONObject("message")?.optString("content")?.trim().orEmpty()
+} catch (_: Exception) { "" }
 
 private fun scaleBitmapCompact(bitmap: Bitmap, maxDim: Int): Bitmap {
     val maxSide = maxOf(bitmap.width, bitmap.height)
     if (maxSide <= maxDim) return bitmap
     val ratio = maxDim.toFloat() / maxSide.toFloat()
-    val w = (bitmap.width * ratio).toInt().coerceAtLeast(1)
-    val h = (bitmap.height * ratio).toInt().coerceAtLeast(1)
-    return Bitmap.createScaledBitmap(bitmap, w, h, true)
+    return Bitmap.createScaledBitmap(
+        bitmap,
+        (bitmap.width * ratio).toInt().coerceAtLeast(1),
+        (bitmap.height * ratio).toInt().coerceAtLeast(1),
+        true
+    )
 }
 
-fun countConfiguredAiKeys(settings: RaphaelSettings): Int {
-    var count = 0
-    if (settings.geminiApiKey.isNotBlank()) count++
-    if (settings.groqApiKey.isNotBlank()) count++
-    if (settings.openRouterApiKey.isNotBlank()) count++
-    if (settings.mistralApiKey.isNotBlank()) count++
-    if (settings.huggingFaceApiKey.isNotBlank()) count++
-    if (settings.thirdPartyApiKey.isNotBlank() && settings.thirdPartyEndpoint.isNotBlank()) count++
-    return count
-}
+fun countConfiguredAiKeys(settings: RaphaelSettings): Int = 0

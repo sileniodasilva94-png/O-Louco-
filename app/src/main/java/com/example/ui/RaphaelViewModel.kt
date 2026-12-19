@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AIOrchestrator
+import com.example.ai.KeylessArea
 import com.example.ai.MissionStep
 import com.example.ai.OfflineComandos
 import com.example.ai.RaphaelAI
@@ -14,6 +15,7 @@ import com.example.ai.RaphaelAgent
 import com.example.ai.ResearchSource
 import com.example.config.AiProviderType
 import com.example.config.HologramThemePalette
+import com.example.config.KeylessVoiceEngine
 import com.example.config.RaphaelConfig
 import com.example.config.RaphaelSettings
 import com.example.config.VoiceCaptureMode
@@ -132,6 +134,12 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     private val _aiTestingProviders = MutableStateFlow<Set<AiProviderType>>(emptySet())
     val aiTestingProviders: StateFlow<Set<AiProviderType>> = _aiTestingProviders.asStateFlow()
+
+    private val _isTestingKeyless = MutableStateFlow(false)
+    val isTestingKeyless: StateFlow<Boolean> = _isTestingKeyless.asStateFlow()
+
+    private val _keylessStatus = MutableStateFlow<Pair<Boolean, String>?>(null)
+    val keylessStatus: StateFlow<Pair<Boolean, String>?> = _keylessStatus.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -662,5 +670,40 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     fun openAndroidTtsSettings() {
         RaphaelVoiceService.openAndroidTtsSettings(context)
+    }
+
+    fun selectKeylessAreaModel(area: KeylessArea, modelId: String) {
+        viewModelScope.launch {
+            config.updateSettings { s ->
+                when (area) {
+                    KeylessArea.CONVERSA -> s.copy(chatModelPrimary = modelId, pollinationsTextModel = modelId)
+                    KeylessArea.CODIGO -> s.copy(codeModelPrimary = modelId)
+                    KeylessArea.IMAGEM -> s.copy(imageModelPrimary = modelId, pollinationsImageModel = modelId)
+                    else -> s
+                }
+            }
+            _statusToast.value = "Motor principal de ${area.label} atualizado para $modelId (sem chave)."
+        }
+    }
+
+    fun selectKeylessVoiceEngine(engine: KeylessVoiceEngine) {
+        viewModelScope.launch {
+            config.updateSettings { it.copy(keylessVoiceEngine = engine) }
+            _statusToast.value = "Voz definida: ${engine.label}"
+        }
+    }
+
+    fun testKeylessNetwork() {
+        viewModelScope.launch {
+            _isTestingKeyless.value = true
+            try {
+                val settings = config.currentSettings()
+                val res = orchestrator.testProviderConnection(AiProviderType.POLLINATIONS, settings)
+                _keylessStatus.value = res
+                _statusToast.value = res.second
+            } finally {
+                _isTestingKeyless.value = false
+            }
+        }
     }
 }

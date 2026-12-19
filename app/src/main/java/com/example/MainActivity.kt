@@ -116,8 +116,8 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
     val researchReferenceImage by viewModel.researchReferenceImage.collectAsStateWithLifecycle()
     val mapResults by viewModel.mapResults.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
-    val aiTestResults by viewModel.aiTestResults.collectAsStateWithLifecycle()
-    val aiTestingProviders by viewModel.aiTestingProviders.collectAsStateWithLifecycle()
+    val isTestingKeyless by viewModel.isTestingKeyless.collectAsStateWithLifecycle()
+    val keylessStatus by viewModel.keylessStatus.collectAsStateWithLifecycle()
     val geminiDemoNoticeVisible by viewModel.geminiDemoNoticeVisible.collectAsStateWithLifecycle()
 
     val hasMicPermission = ContextCompat.checkSelfPermission(
@@ -307,15 +307,13 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                         composable(RaphaelDestination.AiHub.route) {
                             AiHubScreen(
                                 settings = settings,
-                                testResults = aiTestResults,
-                                testingProviders = aiTestingProviders,
-                                onSaveProviderConfig = viewModel::saveFreeAiProviderConfig,
-                                onSetActiveProvider = viewModel::updateProvider,
-                                onTestProvider = viewModel::testFreeAiProvider,
-                                onSaveThirdParty = viewModel::updateThirdPartyConfig,
-                                onSaveNeuralTts = viewModel::saveNeuralTtsConfig,
-                                onTestInstantVoice = {
-                                    viewModel.speakText("Sistemas online, ${settings.userTitle}. Voz do Raphael ativa e pronta para servir.")
+                                isTestingConnection = isTestingKeyless,
+                                lastConnectionStatus = keylessStatus,
+                                onSelectAreaModel = viewModel::selectKeylessAreaModel,
+                                onSelectVoiceEngine = viewModel::selectKeylessVoiceEngine,
+                                onTestKeylessConnection = viewModel::testKeylessNetwork,
+                                onTestVoice = {
+                                    viewModel.speakText("Sistemas online, ${settings.userTitle}. Todos os motores sem chave do Raphael estão prontos.")
                                 },
                                 onOpenAndroidTtsSettings = viewModel::openAndroidTtsSettings
                             )

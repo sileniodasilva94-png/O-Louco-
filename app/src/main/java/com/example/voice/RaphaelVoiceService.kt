@@ -35,6 +35,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.ai.isFirebaseReady
+import com.example.config.KeylessVoiceEngine
 import com.example.config.RaphaelConfig
 import com.example.config.RaphaelSettings
 import com.example.config.VoiceCaptureMode
@@ -61,6 +62,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
 import java.util.ArrayDeque
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -638,20 +640,33 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 return@launch
             }
 
-            // 1. Optional Neural JARVIS TTS endpoint (Fish Audio / Cartesia / Kokoro / OpenAI-compatible)
-            if (settings.neuralTtsEnabled && settings.ttsApiEndpoint.trim().startsWith("https://")) {
-                val neuralId = "raphael_neural_${System.currentTimeMillis()}"
-                lastUtteranceId = neuralId
-                RaphaelVoiceBus.update {
-                    it.copy(
-                        phase = HologramPhase.SPEAKING,
-                        statusExplanation = "A obter voz neural..."
-                    )
+            // 1. Keyless Cloud Natural Portuguese Voices (StreamElements Ricardo/Cristiano/Vitoria -> Google Translate TTS)
+            // Automatically falls back to instant local Android HD Portuguese voice if offline or rate-limited!
+            val selectedEngine = settings.keylessVoiceEngine
+            if (selectedEngine != KeylessVoiceEngine.ANDROID_LOCAL && isNetworkAvailable()) {
+                val cloudId = "raphael_cloud_${System.currentTimeMillis()}"
+                lastUtteranceId = cloudId
+                val fallbackOrder = buildList {
+                    add(selectedEngine)
+                    if (selectedEngine != KeylessVoiceEngine.GOOGLE_TRANSLATE_TTS) {
+                        add(KeylessVoiceEngine.GOOGLE_TRANSLATE_TTS)
+                    }
                 }
-                if (tryPlayNeuralTts(cleanSpeechText, settings, neuralId)) {
-                    return@launch
+                for (engineOption in fallbackOrder) {
+                    if (lastUtteranceId != cloudId) return@launch
+                    val label = when (engineOption) {
+                        KeylessVoiceEngine.STREAMELEMENTS_PT_PT -> "Cristiano (PT-PT)"
+                        KeylessVoiceEngine.STREAMELEMENTS_PT_BR -> "Ricardo (PT-BR)"
+                        KeylessVoiceEngine.STREAMELEMENTS_VITORIA -> "Vitória (PT-BR)"
+                        else -> "Google TTS (PT)"
+                    }
+                    RaphaelVoiceBus.update {
+                        it.copy(phase = HologramPhase.SPEAKING, statusExplanation = "A preparar voz natural ($label)...")
+                    }
+                    if (tryPlayKeylessCloudVoice(cleanSpeechText, engineOption, cloudId, settings)) {
+                        return@launch
+                    }
                 }
-                // Neural endpoint failed/timed out -> fall straight through to INSTANT local TTS!
             }
 
             if (!ttsReady) {
@@ -764,6 +779,96 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private suspend fun tryPlayKeylessCloudVoice(
+        text: String,
+        engineOption: KeylessVoiceEngine,
+        uttId: String,
+        settings: RaphaelSettings
+    ): Boolean {
+        val snippet = text.take(240).trim()
+        if (snippet.isBlank()) return false
+
+        val encoded = runCatching { URLEncoder.encode(snippet, "UTF-8") }.getOrNull() ?: return false
+        val url = when (engineOption) {
+            KeylessVoiceEngine.STREAMELEMENTS_PT_PT ->
+                "https://api.streamelements.com/kappa/v2/speech?voice=Cristiano&text=$encoded"
+            KeylessVoiceEngine.STREAMELEMENTS_PT_BR ->
+                "https://api.streamelements.com/kappa/v2/speech?voice=Ricardo&text=$encoded"
+            KeylessVoiceEngine.STREAMELEMENTS_VITORIA ->
+                "https://api.streamelements.com/kappa/v2/speech?voice=Vitoria&text=$encoded"
+            KeylessVoiceEngine.GOOGLE_TRANSLATE_TTS -> {
+                val tl = if (settings.languageTag == "pt-PT") "pt-PT" else "pt-BR"
+                "https://translate.google.com/translate_tts?ie=UTF-8&q=$encoded&tl=$tl&client=tw-ob"
+            }
+            KeylessVoiceEngine.ANDROID_LOCAL -> return false
+        }
+
+        val audioFile = withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36")
+                    .get()
+                    .build()
+                ttsHttpClient.newCall(req).execute().use { resp ->
+                    val bytes = resp.body?.bytes()
+                    val ct = resp.header("Content-Type").orEmpty()
+                    if (!resp.isSuccessful || bytes == null || bytes.size < 512) return@runCatching null
+                    if (!ct.contains("audio") && !ct.contains("mpeg") && !ct.contains("octet-stream")) return@runCatching null
+                    val dir = File(cacheDir, "tts").apply { mkdirs() }
+                    val file = File(dir, "keyless_${System.currentTimeMillis()}.mp3")
+                    FileOutputStream(file).use { it.write(bytes) }
+                    file
+                }
+            }.getOrNull()
+        } ?: return false
+
+        if (uttId != lastUtteranceId) {
+            runCatching { audioFile.delete() }
+            return true
+        }
+
+        return runCatching {
+            releaseRobotPlayer()
+            robotPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(audioFile.absolutePath)
+                setOnCompletionListener { mp ->
+                    runCatching { mp.release() }
+                    if (robotPlayer === mp) robotPlayer = null
+                    runCatching { audioFile.delete() }
+                    if (uttId == lastUtteranceId) finishSpeakingAndResume()
+                }
+                setOnErrorListener { mp, _, _ ->
+                    runCatching { mp.release() }
+                    if (robotPlayer === mp) robotPlayer = null
+                    runCatching { audioFile.delete() }
+                    if (uttId == lastUtteranceId) {
+                        speakPlainFallbackRobotic(snippet, settings.voicePitch, settings.voiceRate)
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            RaphaelVoiceBus.update {
+                it.copy(
+                    phase = HologramPhase.SPEAKING,
+                    statusExplanation = "RAPHAEL a falar (${engineOption.label.substringAfter("• ").substringBefore(" (")})..."
+                )
+            }
+            true
+        }.getOrElse {
+            runCatching { audioFile.delete() }
+            false
+        }
+    }
+
     private fun applyBestAvailableTtsLocale(preferred: Locale) {
         val engine = tts ?: return
         val candidates = listOf(
@@ -776,6 +881,26 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         for (loc in candidates) {
             val res = runCatching { engine.setLanguage(loc) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
             if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                // Pick the clearest high-quality Portuguese voice available on this phone
+                runCatching {
+                    val online = isNetworkAvailable()
+                    val bestVoice = engine.voices
+                        ?.filter { v ->
+                            v.locale.language.equals("pt", ignoreCase = true) &&
+                                (online || !v.isNetworkConnectionRequired)
+                        }
+                        ?.maxByOrNull { v ->
+                            var score = v.quality
+                            if (v.locale.country.equals(preferred.country, ignoreCase = true)) score += 200
+                            val name = v.name.lowercase(Locale.ROOT)
+                            if ("male" in name || "ptd" in name || "sfs" in name) score += 80
+                            if (!v.isNetworkConnectionRequired) score += 40
+                            score
+                        }
+                    if (bestVoice != null) {
+                        engine.voice = bestVoice
+                    }
+                }
                 return
             }
         }

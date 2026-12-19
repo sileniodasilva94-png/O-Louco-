@@ -102,6 +102,7 @@ class AIOrchestrator(
     private val deviceController: DeviceController,
     private val httpClient: OkHttpClient = defaultHttpClient()
 ) {
+    private val appContext: Context = context.applicationContext
     private val geminiProvider = FirebaseGeminiProvider(context)
     private val geminiRestProvider = GeminiRestProvider(context, httpClient)
     private val groqProvider = OpenAiCompatibleProvider(
@@ -362,7 +363,19 @@ class AIOrchestrator(
             scheduleSummary = scheduleSummary,
             installedAppsSummary = installedAppsSummary
         )
-        val result = callWithFallback(provider, systemPrompt, augmentedPrompt, history, settings)
+        // Keyless direct translation engine #1: MyMemory public API (fast, accurate, zero key)
+        if (primaryAgent == RaphaelAgent.TRADUCAO) {
+            val myMemRes = KeylessAiEngines.tryMyMemoryTranslation(httpClient, userInput)
+            if (myMemRes != null && myMemRes.success) {
+                return OrchestratorOutput(
+                    text = myMemRes.text,
+                    primaryAgent = RaphaelAgent.TRADUCAO,
+                    providerName = myMemRes.providerName
+                )
+            }
+        }
+
+        val result = callKeylessForAgent(primaryAgent, systemPrompt, augmentedPrompt, history, settings)
 
         if (!result.success) {
             if (sources.isNotEmpty()) {
@@ -384,7 +397,7 @@ class AIOrchestrator(
                 )
             }
             return OrchestratorOutput(
-                text = "${settings.userTitle}, não foi possível concluir o pedido online (${result.errorMessage ?: "sem ligação"}). Verifique a internet ou use os comandos locais/offline.",
+                text = "${settings.userTitle}, sem resposta dos motores sem chave agora (${result.errorMessage ?: "verifique internet"}). Os comandos locais e offline continuam prontos.",
                 primaryAgent = primaryAgent,
                 providerName = result.providerName,
                 imageUrl = researchImageUrl,
@@ -523,20 +536,22 @@ class AIOrchestrator(
         settings: RaphaelSettings,
         primary: AiProvider
     ): AiImageResult {
-        val candidates = buildList {
-            add(primary)
-            if (geminiProvider.isAvailable() && primary.type != AiProviderType.GEMINI) add(geminiProvider)
-            if (huggingFaceProvider.isConfigured(settings) && primary.type != AiProviderType.HUGGINGFACE) add(huggingFaceProvider)
-            if (primary.type != AiProviderType.POLLINATIONS) add(pollinationsProvider)
-        }.distinctBy { it.type }
+        val primaryImgModel = settings.imageModelPrimary.ifBlank { "flux" }
+        val secondaryImgModel = if (primaryImgModel == "flux") "turbo" else "flux"
 
-        var lastResult: AiImageResult? = null
-        for (candidate in candidates) {
-            val res = candidate.generateImage(prompt, settings)
-            if (res.success && res.imageUrl != null) return res
-            lastResult = res
-        }
-        return lastResult ?: pollinationsProvider.generateImage(prompt, settings)
+        // 1. Pollinations Primary Model (flux or turbo) — zero key!
+        val first = KeylessAiEngines.generatePollinationsImage(httpClient, prompt, primaryImgModel)
+        if (first.success && first.imageUrl != null) return first
+
+        // 2. Pollinations Secondary Model (turbo or flux) — zero key!
+        val second = KeylessAiEngines.generatePollinationsImage(httpClient, prompt, secondaryImgModel)
+        if (second.success && second.imageUrl != null) return second
+
+        // 3. AI Horde Anonymous Distributed SDXL (public key 0000000000) — zero signup!
+        val horde = KeylessAiEngines.generateAiHordeImage(appContext, httpClient, prompt)
+        if (horde.success && horde.imageUrl != null) return horde
+
+        return second
     }
 
     private suspend fun executeAutonomousMission(
@@ -783,6 +798,29 @@ class AIOrchestrator(
         }
     }
 
+    private suspend fun callKeylessForAgent(
+        agent: RaphaelAgent,
+        systemPrompt: String,
+        userPrompt: String,
+        history: List<Pair<String, String>>,
+        settings: RaphaelSettings
+    ): AiTextResult {
+        val models = when (agent) {
+            RaphaelAgent.PROGRAMACAO -> listOf(settings.codeModelPrimary, "qwen-coder", "openai", "mistral")
+            RaphaelAgent.PESQUISA -> listOf(settings.researchModelPrimary, "openai", "mistral", "llama")
+            RaphaelAgent.ESCRITA, RaphaelAgent.MUSICA, RaphaelAgent.VIDEO -> listOf(settings.chatModelPrimary, "openai", "mistral", "llama")
+            else -> listOf(settings.chatModelPrimary, "openai", "mistral", "llama", "deepseek")
+        }.map { it.trim().ifBlank { "openai" } }.distinct()
+
+        var lastError: AiTextResult? = null
+        for (model in models) {
+            val res = KeylessAiEngines.generatePollinationsText(httpClient, model, systemPrompt, userPrompt, history)
+            if (res.success) return res
+            lastError = res
+        }
+        return lastError ?: AiTextResult(false, "", "Pollinations", errorMessage = "Sem resposta dos motores online.")
+    }
+
     private suspend fun callWithFallback(
         primary: AiProvider,
         systemPrompt: String,
@@ -790,38 +828,7 @@ class AIOrchestrator(
         history: List<Pair<String, String>>,
         settings: RaphaelSettings
     ): AiTextResult {
-        // Connect EVERY configured free AI key into one automatic failover chain!
-        val chain = buildList {
-            add(primary)
-            val candidates = listOf(
-                AiProviderType.GEMINI_REST,
-                AiProviderType.GROQ,
-                AiProviderType.OPENROUTER,
-                AiProviderType.MISTRAL,
-                AiProviderType.HUGGINGFACE,
-                AiProviderType.THIRD_PARTY,
-                AiProviderType.GEMINI,
-                AiProviderType.POLLINATIONS
-            )
-            for (t in candidates) {
-                if (t != primary.type && isProviderUsable(t, settings)) {
-                    add(getProviderByType(t))
-                }
-            }
-        }.distinctBy { it.type }
-
-        var lastError: AiTextResult? = null
-        for (candidate in chain) {
-            val attempt = candidate.generateText(systemPrompt, userPrompt, history, settings)
-            if (attempt.success) return attempt
-            lastError = attempt
-        }
-        return lastError ?: AiTextResult(
-            success = false,
-            text = "",
-            providerName = primary.displayName,
-            errorMessage = "Nenhuma IA respondeu. Adicione uma chave grátis na aba IAs."
-        )
+        return callKeylessForAgent(RaphaelAgent.PESSOAL, systemPrompt, userPrompt, history, settings)
     }
 
     private fun normalize(input: String): String {
