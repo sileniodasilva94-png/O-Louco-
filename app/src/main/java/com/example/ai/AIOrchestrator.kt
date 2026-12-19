@@ -112,6 +112,7 @@ class AIOrchestrator(
         keySelector = { it.openAiApiKey },
         modelSelector = { it.openAiModel },
         defaultModel = "gpt-4o-mini",
+        fallbackModels = listOf("gpt-4.1-mini", "gpt-3.5-turbo"),
         client = httpClient
     )
     private val xaiGrokProvider = OpenAiCompatibleProvider(
@@ -120,7 +121,8 @@ class AIOrchestrator(
         endpointUrl = "https://api.x.ai/v1/chat/completions",
         keySelector = { it.xaiApiKey },
         modelSelector = { it.xaiModel },
-        defaultModel = "grok-2-latest",
+        defaultModel = "grok-3-mini",
+        fallbackModels = listOf("grok-3-latest", "grok-2-1212", "grok-beta"),
         client = httpClient
     )
     private val groqProvider = OpenAiCompatibleProvider(
@@ -130,6 +132,7 @@ class AIOrchestrator(
         keySelector = { it.groqApiKey },
         modelSelector = { it.groqModel },
         defaultModel = "llama-3.3-70b-versatile",
+        fallbackModels = listOf("llama-3.1-8b-instant", "meta-llama/llama-4-scout-17b-16e-instruct", "gemma2-9b-it"),
         client = httpClient
     )
     private val openRouterProvider = OpenAiCompatibleProvider(
@@ -138,7 +141,14 @@ class AIOrchestrator(
         endpointUrl = "https://openrouter.ai/api/v1/chat/completions",
         keySelector = { it.openRouterApiKey },
         modelSelector = { it.openRouterModel },
-        defaultModel = "meta-llama/llama-3.3-70b-instruct:free",
+        defaultModel = "openrouter/free",
+        fallbackModels = listOf(
+            "meta-llama/llama-3.3-70b-instruct:free",
+            "google/gemini-2.0-flash-exp:free",
+            "deepseek/deepseek-chat-v3-0324:free",
+            "mistralai/mistral-small-3.1-24b-instruct:free",
+            "meta-llama/llama-3.2-3b-instruct:free"
+        ),
         extraHeaders = mapOf(
             "HTTP-Referer" to "https://github.com/sileniodasilva94-png/O-Louco-",
             "X-Title" to "RAPHAEL AI 1988004"
@@ -152,6 +162,7 @@ class AIOrchestrator(
         keySelector = { it.mistralApiKey },
         modelSelector = { it.mistralModel },
         defaultModel = "mistral-small-latest",
+        fallbackModels = listOf("open-mistral-nemo", "mistral-large-latest"),
         client = httpClient
     )
     private val huggingFaceProvider = OpenAiCompatibleProvider(
@@ -161,6 +172,7 @@ class AIOrchestrator(
         keySelector = { it.huggingFaceApiKey },
         modelSelector = { it.huggingFaceModel },
         defaultModel = "Qwen/Qwen2.5-72B-Instruct",
+        fallbackModels = listOf("meta-llama/Llama-3.1-8B-Instruct", "Qwen/Qwen2.5-7B-Instruct"),
         appContext = context,
         client = httpClient
     )
@@ -168,6 +180,10 @@ class AIOrchestrator(
     private val thirdPartyProvider = ThirdPartyProvider(httpClient)
 
     suspend fun transcribeVoiceWav(wavBytes: ByteArray, settings: RaphaelSettings): AiTextResult {
+        if (geminiRestProvider.isConfigured(settings)) {
+            val restRes = geminiRestProvider.transcribeAudioWav(wavBytes, settings)
+            if (restRes.success) return restRes
+        }
         return geminiProvider.transcribeAudioWav(wavBytes, settings)
     }
 
@@ -189,6 +205,42 @@ class AIOrchestrator(
         } else {
             false to (res.errorMessage ?: "Falha ao ligar a ${target.displayName}.")
         }
+    }
+
+    suspend fun diagnoseAllKeys(settings: RaphaelSettings): Map<String, Pair<Boolean, String>> {
+        val results = linkedMapOf<String, Pair<Boolean, String>>()
+        val candidates = listOf(
+            "Gemini" to (AiProviderType.GEMINI_REST to settings.geminiApiKey),
+            "OpenAI" to (AiProviderType.OPENAI to settings.openAiApiKey),
+            "xAI Grok" to (AiProviderType.XAI_GROK to settings.xaiApiKey),
+            "OpenRouter" to (AiProviderType.OPENROUTER to settings.openRouterApiKey),
+            "Groq" to (AiProviderType.GROQ to settings.groqApiKey),
+            "Mistral" to (AiProviderType.MISTRAL to settings.mistralApiKey),
+            "Hugging Face" to (AiProviderType.HUGGINGFACE to settings.huggingFaceApiKey)
+        )
+        for ((label, pair) in candidates) {
+            val (type, rawKey) = pair
+            if (sanitizeApiKey(rawKey).isNotEmpty()) {
+                results[label] = testProviderConnection(type, settings)
+            }
+        }
+        if (sanitizeApiKey(settings.webSearchApiKey).isNotEmpty()) {
+            val searchHits = KeylessAiEngines.searchWebWithKey(httpClient, "Google", settings.webSearchApiKey)
+            results["Busca Web"] = if (searchHits.isNotEmpty()) {
+                true to "Chave válida (${searchHits.size} resultados reais)."
+            } else {
+                false to "Falha na busca web (verifique se a chave é Tavily 'tvly-...' ou Brave Search)."
+            }
+        }
+        if (settings.ollamaBaseUrl.isNotBlank()) {
+            val ollamaRes = KeylessAiEngines.generateOllamaText(
+                httpClient, settings.ollamaBaseUrl, settings.ollamaModel, "Responde OK", "Teste", emptyList()
+            )
+            results["Ollama"] = if (ollamaRes.success) true to "Ligado via ${ollamaRes.providerName}" else false to (ollamaRes.errorMessage ?: "Falha Ollama")
+        }
+        val pollRes = testProviderConnection(AiProviderType.POLLINATIONS, settings)
+        results["Pollinations (Grátis)"] = pollRes
+        return results
     }
 
     private fun getProviderByType(type: AiProviderType): AiProvider = when (type) {
@@ -841,51 +893,46 @@ class AIOrchestrator(
         settings: RaphaelSettings
     ): AiTextResult {
         var lastError: AiTextResult? = null
+        val errorLog = mutableListOf<String>()
 
-        // 0. Prioritize the user's selected provider first, then any configured keys!
-        if (settings.activeProvider == AiProviderType.POLLINATIONS) {
-            // Respect explicit Pollinations choice — skip paid/keyed providers first
-        } else {
-            if (settings.ollamaBaseUrl.isNotBlank() && settings.activeProvider == AiProviderType.THIRD_PARTY) {
-                val ollamaRes = KeylessAiEngines.generateOllamaText(
-                    httpClient, settings.ollamaBaseUrl, settings.ollamaModel, systemPrompt, userPrompt, history
-                )
-                if (ollamaRes.success) return ollamaRes
-                lastError = ollamaRes
+        // 0. ALWAYS try the user's selected provider first, then EVERY other configured key!
+        // (Fixes the bug where activeProvider defaulting to POLLINATIONS silently skipped all saved keys!)
+        val orderedOptional = buildList<AiProvider> {
+            val selected = getProviderByType(settings.activeProvider)
+            if (settings.activeProvider != AiProviderType.POLLINATIONS && isProviderUsable(settings.activeProvider, settings)) {
+                add(selected)
             }
-            val orderedOptional = buildList<AiProvider> {
-                val selected = getProviderByType(settings.activeProvider)
-                if (settings.activeProvider != AiProviderType.POLLINATIONS && isProviderUsable(settings.activeProvider, settings)) {
-                    add(selected)
-                }
-                listOf(
-                    geminiRestProvider to AiProviderType.GEMINI_REST,
-                    openAiProvider to AiProviderType.OPENAI,
-                    xaiGrokProvider to AiProviderType.XAI_GROK,
-                    openRouterProvider to AiProviderType.OPENROUTER,
-                    groqProvider to AiProviderType.GROQ,
-                    mistralProvider to AiProviderType.MISTRAL,
-                    huggingFaceProvider to AiProviderType.HUGGINGFACE
-                ).forEach { (prov, type) ->
-                    if (isProviderUsable(type, settings) && none { it.type == type }) add(prov)
-                }
+            listOf(
+                geminiRestProvider to AiProviderType.GEMINI_REST,
+                openAiProvider to AiProviderType.OPENAI,
+                xaiGrokProvider to AiProviderType.XAI_GROK,
+                openRouterProvider to AiProviderType.OPENROUTER,
+                groqProvider to AiProviderType.GROQ,
+                mistralProvider to AiProviderType.MISTRAL,
+                huggingFaceProvider to AiProviderType.HUGGINGFACE,
+                thirdPartyProvider to AiProviderType.THIRD_PARTY
+            ).forEach { (prov, type) ->
+                if (isProviderUsable(type, settings) && none { it.type == type }) add(prov)
             }
-            for (opt in orderedOptional) {
-                val res = if (opt.type == AiProviderType.GEMINI_REST && agent == RaphaelAgent.PESQUISA) {
-                    geminiRestProvider.generateTextWithGrounding(systemPrompt, userPrompt, history, settings)
-                } else {
-                    opt.generateText(systemPrompt, userPrompt, history, settings)
-                }
-                if (res.success) return res
-                lastError = res
+        }
+        for (opt in orderedOptional) {
+            val res = if (opt.type == AiProviderType.GEMINI_REST && agent == RaphaelAgent.PESQUISA) {
+                geminiRestProvider.generateTextWithGrounding(systemPrompt, userPrompt, history, settings)
+            } else {
+                opt.generateText(systemPrompt, userPrompt, history, settings)
             }
-            if (settings.ollamaBaseUrl.isNotBlank()) {
-                val ollamaRes = KeylessAiEngines.generateOllamaText(
-                    httpClient, settings.ollamaBaseUrl, settings.ollamaModel, systemPrompt, userPrompt, history
-                )
-                if (ollamaRes.success) return ollamaRes
-                lastError = ollamaRes
-            }
+            if (res.success) return res
+            res.errorMessage?.let { errorLog.add(it) }
+            lastError = res
+        }
+
+        if (settings.ollamaBaseUrl.isNotBlank()) {
+            val ollamaRes = KeylessAiEngines.generateOllamaText(
+                httpClient, settings.ollamaBaseUrl, settings.ollamaModel, systemPrompt, userPrompt, history
+            )
+            if (ollamaRes.success) return ollamaRes
+            ollamaRes.errorMessage?.let { errorLog.add(it) }
+            lastError = ollamaRes
         }
 
         // 1. Keyless Pollinations multi-model failover chain (works with ZERO keys!)
@@ -901,7 +948,13 @@ class AIOrchestrator(
             if (res.success) return res
             lastError = res
         }
-        return lastError ?: AiTextResult(false, "", "Pollinations", errorMessage = "Sem resposta dos motores online.")
+
+        val detail = if (errorLog.isNotEmpty()) {
+            errorLog.joinToString("\n• ", prefix = "Chaves testadas:\n• ")
+        } else {
+            lastError?.errorMessage ?: "Sem resposta dos motores online."
+        }
+        return AiTextResult(false, "", lastError?.providerName ?: "IA", errorMessage = detail)
     }
 
     private suspend fun callWithFallback(

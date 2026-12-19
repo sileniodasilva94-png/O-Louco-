@@ -54,7 +54,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ai.detectWrongKeyProviderHint
 import com.example.ai.maskApiKey
+import com.example.ai.sanitizeApiKey
 import com.example.config.AiProviderType
 import com.example.config.RaphaelSettings
 import com.example.ui.theme.AbyssalVoid
@@ -125,11 +127,14 @@ fun ChaveScreen(
     settings: RaphaelSettings,
     isTesting: Boolean,
     testStatus: Pair<Boolean, String>?,
+    isDiagnosing: Boolean = false,
+    keyDiagnostics: Map<String, Pair<Boolean, String>> = emptyMap(),
     onBack: () -> Unit,
     onSelectProvider: (AiProviderType) -> Unit,
     onSaveProviderKey: (AiProviderType, String) -> Unit,
     onSaveWebSearchKey: (String) -> Unit,
     onTestActiveProvider: () -> Unit,
+    onDiagnoseAllKeys: () -> Unit = {},
     onOpenAiCatalog: () -> Unit
 ) {
     val context = LocalContext.current
@@ -332,6 +337,50 @@ fun ChaveScreen(
             )
         }
 
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+            onClick = onDiagnoseAllKeys,
+            enabled = !isDiagnosing,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().testTag("chave_diagnose_all_btn")
+        ) {
+            if (isDiagnosing) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("A diagnosticar todas as chaves...")
+            } else {
+                Text("Diagnosticar todas as chaves")
+            }
+        }
+
+        if (keyDiagnostics.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                keyDiagnostics.forEach { (label, result) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (result.first) HoloEmerald.copy(alpha = 0.12f) else HoloCrimson.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, if (result.first) HoloEmerald.copy(alpha = 0.5f) else HoloCrimson.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Text(
+                                text = (if (result.first) "✓ " else "✕ ") + label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (result.first) HoloEmerald else HoloCrimson
+                            )
+                            Text(
+                                text = result.second,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFE2E8F0)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(22.dp))
         HorizontalDivider(color = Color(0xFF1F2430))
         Spacer(modifier = Modifier.height(22.dp))
@@ -434,6 +483,23 @@ fun ChaveScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("chave_dialog_input")
                     )
+                    val cleanDraft = sanitizeApiKey(draft)
+                    val hint = if (cleanDraft.length >= 6) detectWrongKeyProviderHint(cleanDraft) else null
+                    val mismatch = when {
+                        targetProvider == AiProviderType.GEMINI_REST && hint != null && hint != "Google Gemini" -> hint
+                        targetProvider == AiProviderType.GROQ && hint != null && hint != "Groq" -> hint
+                        targetProvider == AiProviderType.OPENROUTER && hint != null && hint != "OpenRouter" -> hint
+                        targetProvider == AiProviderType.XAI_GROK && hint != null && hint != "xAI Grok" -> hint
+                        targetProvider == AiProviderType.OPENAI && hint != null && hint != "OpenAI" -> hint
+                        else -> null
+                    }
+                    if (mismatch != null) {
+                        Text(
+                            text = "Atenção: esta chave parece ser de $mismatch, não de ${meta?.chipLabel ?: targetProvider.displayName}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = HoloCrimson
+                        )
+                    }
                     if (meta?.keyPageUrl != null) {
                         TextButton(onClick = { openUrl(meta.keyPageUrl) }) {
                             Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -446,15 +512,12 @@ fun ChaveScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onSaveProviderKey(targetProvider, draft.trim())
-                        if (draft.isNotBlank()) {
-                            onSelectProvider(targetProvider)
-                        }
+                        onSaveProviderKey(targetProvider, sanitizeApiKey(draft))
                         editingProvider = null
                     },
                     modifier = Modifier.testTag("chave_dialog_save_btn")
                 ) {
-                    Text("Guardar")
+                    Text("Guardar e Testar")
                 }
             },
             dismissButton = {

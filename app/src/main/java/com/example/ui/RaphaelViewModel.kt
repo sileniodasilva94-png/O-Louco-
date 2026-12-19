@@ -13,6 +13,7 @@ import com.example.ai.OfflineComandos
 import com.example.ai.RaphaelAI
 import com.example.ai.RaphaelAgent
 import com.example.ai.ResearchSource
+import com.example.ai.sanitizeApiKey
 import com.example.config.AiProviderType
 import com.example.config.HologramThemePalette
 import com.example.config.KeylessVoiceEngine
@@ -140,6 +141,12 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     private val _keylessStatus = MutableStateFlow<Pair<Boolean, String>?>(null)
     val keylessStatus: StateFlow<Pair<Boolean, String>?> = _keylessStatus.asStateFlow()
+
+    private val _keyDiagnostics = MutableStateFlow<Map<String, Pair<Boolean, String>>>(emptyMap())
+    val keyDiagnostics: StateFlow<Map<String, Pair<Boolean, String>>> = _keyDiagnostics.asStateFlow()
+
+    private val _isDiagnosingKeys = MutableStateFlow(false)
+    val isDiagnosingKeys: StateFlow<Boolean> = _isDiagnosingKeys.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -637,10 +644,14 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun saveProviderKeyOnly(type: AiProviderType, apiKey: String) {
+        saveKeyAndSelectProvider(type, apiKey, selectIfNotBlank = false)
+    }
+
+    fun saveKeyAndSelectProvider(type: AiProviderType, apiKey: String, selectIfNotBlank: Boolean = true) {
         viewModelScope.launch {
-            val cleanKey = apiKey.trim()
+            val cleanKey = sanitizeApiKey(apiKey)
             config.updateSettings { s ->
-                when (type) {
+                val updated = when (type) {
                     AiProviderType.GEMINI_REST -> s.copy(geminiApiKey = cleanKey)
                     AiProviderType.OPENAI -> s.copy(openAiApiKey = cleanKey)
                     AiProviderType.XAI_GROK -> s.copy(xaiApiKey = cleanKey)
@@ -650,18 +661,23 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                     AiProviderType.HUGGINGFACE -> s.copy(huggingFaceApiKey = cleanKey)
                     else -> s
                 }
+                if (selectIfNotBlank && cleanKey.isNotBlank()) updated.copy(activeProvider = type) else updated
             }
-            _statusToast.value = if (cleanKey.isNotBlank()) {
-                "Chave de ${type.displayName} guardada no telemóvel."
+            if (cleanKey.isNotBlank()) {
+                val s = config.currentSettings()
+                val res = orchestrator.testProviderConnection(type, s)
+                _keylessStatus.value = res
+                _keyDiagnostics.value = _keyDiagnostics.value + (type.displayName to res)
+                _statusToast.value = res.second
             } else {
-                "Chave de ${type.displayName} removida."
+                _statusToast.value = "Chave de ${type.displayName} removida."
             }
         }
     }
 
     fun saveWebSearchKey(apiKey: String) {
         viewModelScope.launch {
-            val clean = apiKey.trim()
+            val clean = sanitizeApiKey(apiKey)
             config.updateSettings { it.copy(webSearchApiKey = clean) }
             _statusToast.value = if (clean.isNotBlank()) {
                 "Chave de busca na web guardada."
@@ -675,12 +691,50 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _isTestingKeyless.value = true
             try {
+                val t = withContext(Dispatchers.IO) { deviceController.getTelemetry() }
+                if (t.networkStatus.contains("Sem ligação", ignoreCase = true)) {
+                    val offline = false to "Sem ligação à internet neste telemóvel."
+                    _keylessStatus.value = offline
+                    _statusToast.value = offline.second
+                    return@launch
+                }
                 val s = config.currentSettings()
-                val res = orchestrator.testProviderConnection(s.activeProvider, s)
+                val effectiveType = when {
+                    s.activeProvider != AiProviderType.POLLINATIONS -> s.activeProvider
+                    s.geminiApiKey.isNotBlank() -> AiProviderType.GEMINI_REST
+                    s.openAiApiKey.isNotBlank() -> AiProviderType.OPENAI
+                    s.xaiApiKey.isNotBlank() -> AiProviderType.XAI_GROK
+                    s.openRouterApiKey.isNotBlank() -> AiProviderType.OPENROUTER
+                    s.groqApiKey.isNotBlank() -> AiProviderType.GROQ
+                    else -> AiProviderType.POLLINATIONS
+                }
+                val res = orchestrator.testProviderConnection(effectiveType, s)
                 _keylessStatus.value = res
+                _keyDiagnostics.value = _keyDiagnostics.value + (effectiveType.displayName to res)
                 _statusToast.value = res.second
             } finally {
                 _isTestingKeyless.value = false
+            }
+        }
+    }
+
+    fun runKeyDiagnostics() {
+        viewModelScope.launch {
+            _isDiagnosingKeys.value = true
+            try {
+                val t = withContext(Dispatchers.IO) { deviceController.getTelemetry() }
+                if (t.networkStatus.contains("Sem ligação", ignoreCase = true)) {
+                    _keyDiagnostics.value = mapOf("Internet" to (false to "Sem ligação à internet neste telemóvel."))
+                    _statusToast.value = "Sem ligação à internet."
+                    return@launch
+                }
+                val s = config.currentSettings()
+                val map = orchestrator.diagnoseAllKeys(s)
+                _keyDiagnostics.value = map
+                val okCount = map.values.count { it.first }
+                _statusToast.value = "Diagnóstico concluído: $okCount/${map.size} serviço(s) a funcionar."
+            } finally {
+                _isDiagnosingKeys.value = false
             }
         }
     }

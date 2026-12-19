@@ -409,7 +409,8 @@ object KeylessAiEngines {
 }
 
 /**
- * Direct Google Gemini REST provider kept only as optional fallback if user ever configured a key previously.
+ * Direct Google Gemini REST provider with automatic multi-model fallback,
+ * x-goog-api-key header, real error extraction, Google Search grounding, and WAV audio transcription.
  */
 class GeminiRestProvider(
     private val context: Context,
@@ -417,9 +418,15 @@ class GeminiRestProvider(
 ) : AiProvider {
 
     override val type: AiProviderType = AiProviderType.GEMINI_REST
-    override val displayName: String = "Google Gemini (AI Studio)"
+    override val displayName: String = "Gemini"
 
-    fun isConfigured(settings: RaphaelSettings): Boolean = settings.geminiApiKey.trim().isNotEmpty()
+    fun isConfigured(settings: RaphaelSettings): Boolean = sanitizeApiKey(settings.geminiApiKey).isNotEmpty()
+
+    private fun candidateModels(preferred: String): List<String> = buildList {
+        val clean = preferred.trim()
+        if (clean.isNotBlank()) add(clean)
+        addAll(listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"))
+    }.distinct()
 
     override suspend fun generateText(
         systemPrompt: String,
@@ -442,25 +449,33 @@ class GeminiRestProvider(
         settings: RaphaelSettings,
         useGoogleSearchGrounding: Boolean
     ): AiTextResult = withContext(Dispatchers.IO) {
-        val apiKey = settings.geminiApiKey.trim()
-        if (apiKey.isEmpty()) return@withContext AiTextResult(false, "", displayName, errorMessage = "Sem chave.")
-        val model = settings.geminiModel.trim().ifBlank { "gemini-2.5-flash" }
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-        try {
-            val contents = JSONArray().apply {
-                history.takeLast(6).forEach { (role, msg) ->
-                    if (msg.isNotBlank()) {
-                        put(JSONObject().apply {
-                            put("role", if (role == "USER") "user" else "model")
-                            put("parts", JSONArray().put(JSONObject().put("text", msg)))
-                        })
-                    }
-                }
-                put(JSONObject().apply {
-                    put("role", "user")
-                    put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
-                })
+        val apiKey = sanitizeApiKey(settings.geminiApiKey)
+        if (apiKey.isEmpty()) return@withContext AiTextResult(false, "", displayName, errorMessage = "Chave Gemini não configurada.")
+        if (!apiKey.startsWith("AIza")) {
+            val hint = detectWrongKeyProviderHint(apiKey)
+            if (hint != null) {
+                return@withContext AiTextResult(false, "", displayName, errorMessage = "Esta chave parece ser de $hint, não do Google AI Studio (AIza...).")
             }
+        }
+
+        val contents = JSONArray().apply {
+            history.takeLast(6).forEach { (role, msg) ->
+                if (msg.isNotBlank()) {
+                    put(JSONObject().apply {
+                        put("role", if (role == "USER") "user" else "model")
+                        put("parts", JSONArray().put(JSONObject().put("text", msg)))
+                    })
+                }
+            }
+            put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+            })
+        }
+
+        var lastError = "Sem resposta do Gemini."
+        for (model in candidateModels(settings.geminiModel)) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}"
             val payloadObj = JSONObject().apply {
                 put("systemInstruction", JSONObject().apply {
                     put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
@@ -470,54 +485,125 @@ class GeminiRestProvider(
                     put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
                 }
             }
-            val req = Request.Builder().url(url)
-                .post(payloadObj.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-            client.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val text = if (resp.isSuccessful) parseGeminiRestText(raw) else ""
-                if (text.isNotBlank()) AiTextResult(true, text, if (useGoogleSearchGrounding) "Gemini + Search" else displayName)
-                else if (useGoogleSearchGrounding) {
-                    // Retry gracefully without search grounding if free tier rejects google_search tool
-                    return@withContext generateTextInternal(systemPrompt, userPrompt, history, settings, false)
-                } else AiTextResult(false, "", displayName, errorMessage = "HTTP ${resp.code}")
+            val attempt = try {
+                val req = Request.Builder()
+                    .url(url)
+                    .addHeader("x-goog-api-key", apiKey)
+                    .addHeader("Accept", "application/json")
+                    .addHeader("User-Agent", "RaphaelAI/1.0")
+                    .post(payloadObj.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) {
+                        val text = parseGeminiRestText(raw)
+                        if (text.isNotBlank()) {
+                            return@withContext AiTextResult(
+                                true,
+                                text,
+                                if (useGoogleSearchGrounding) "Gemini + Search ($model)" else "Gemini ($model)"
+                            )
+                        }
+                        "Resposta vazia do modelo $model."
+                    } else {
+                        // Retry same model without grounding if free tier blocks google_search tool
+                        if (useGoogleSearchGrounding && (resp.code == 400 || resp.code == 403 || resp.code == 429)) {
+                            val noGround = generateTextInternal(systemPrompt, userPrompt, history, settings, false)
+                            if (noGround.success) return@withContext noGround
+                        }
+                        formatHttpApiError(resp.code, raw, "Gemini/$model")
+                    }
+                }
+            } catch (e: Exception) {
+                "Erro de rede (Gemini): ${e.localizedMessage ?: "verifique internet"}"
             }
-        } catch (e: Exception) {
-            AiTextResult(false, "", displayName, errorMessage = e.localizedMessage)
+            lastError = attempt
+            // Stop retrying other models if key itself is definitively invalid
+            if (lastError.contains("401") || lastError.contains("API key not valid", ignoreCase = true) || lastError.contains("API_KEY_INVALID", ignoreCase = true)) {
+                break
+            }
         }
+        AiTextResult(false, "", displayName, errorMessage = lastError)
+    }
+
+    suspend fun transcribeAudioWav(wavBytes: ByteArray, settings: RaphaelSettings): AiTextResult = withContext(Dispatchers.IO) {
+        val apiKey = sanitizeApiKey(settings.geminiApiKey)
+        if (apiKey.isEmpty() || wavBytes.size <= 44) {
+            return@withContext AiTextResult(false, "", displayName, errorMessage = "Sem chave Gemini ou áudio vazio.")
+        }
+        val b64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        val parts = JSONArray().apply {
+            put(JSONObject().put("text", "Transcreve exatamente o que foi dito em ${settings.languageTag}. Devolve apenas o texto falado. Se for silêncio ou ruído, responde apenas: SILENCIO"))
+            put(JSONObject().put("inlineData", JSONObject().apply {
+                put("mimeType", "audio/wav")
+                put("data", b64)
+            }))
+        }
+        val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts))).toString()
+        var lastError = "Falha na transcrição áudio Gemini."
+        for (model in candidateModels(settings.geminiModel)) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}"
+            val req = Request.Builder().url(url).addHeader("x-goog-api-key", apiKey)
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+            try {
+                client.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) {
+                        val txt = parseGeminiRestText(raw).trim().trim('"', '\'', '.', ' ')
+                        if (txt.isBlank() || txt.equals("SILENCIO", true) || txt.equals("SILÊNCIO", true)) {
+                            return@withContext AiTextResult(true, "", "Gemini Áudio")
+                        }
+                        return@withContext AiTextResult(true, txt, "Gemini Áudio")
+                    } else {
+                        lastError = formatHttpApiError(resp.code, raw, "Gemini/$model")
+                    }
+                }
+            } catch (e: Exception) {
+                lastError = e.localizedMessage ?: "Erro de rede."
+            }
+        }
+        AiTextResult(false, "", displayName, errorMessage = lastError)
     }
 
     override suspend fun generateImage(prompt: String, settings: RaphaelSettings): AiImageResult =
-        AiImageResult(false, null, "Use Pollinations ou AI Horde", displayName)
+        AiImageResult(false, null, "Use Pollinations, Hugging Face ou AI Horde", displayName)
 
     override suspend fun analyzeImage(bitmap: Bitmap, question: String, settings: RaphaelSettings): AiTextResult =
         withContext(Dispatchers.IO) {
-            val apiKey = settings.geminiApiKey.trim()
-            if (apiKey.isEmpty()) return@withContext AiTextResult(false, "", displayName, errorMessage = "Sem chave.")
-            val model = settings.geminiModel.trim().ifBlank { "gemini-2.5-flash" }
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey"
-            try {
-                val scaled = scaleBitmapCompact(bitmap, 1024)
-                val baos = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
-                val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                val parts = JSONArray().apply {
-                    put(JSONObject().put("text", question.ifBlank { "Analisa esta imagem em português." }))
-                    put(JSONObject().put("inlineData", JSONObject().apply {
-                        put("mimeType", "image/jpeg")
-                        put("data", b64)
-                    }))
-                }
-                val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts))).toString()
-                val req = Request.Builder().url(url).post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-                client.newCall(req).execute().use { resp ->
-                    val text = if (resp.isSuccessful) parseGeminiRestText(resp.body?.string().orEmpty()) else ""
-                    if (text.isNotBlank()) AiTextResult(true, text, displayName)
-                    else AiTextResult(false, "", displayName, errorMessage = "HTTP ${resp.code}")
-                }
-            } catch (e: Exception) {
-                AiTextResult(false, "", displayName, errorMessage = e.localizedMessage)
+            val apiKey = sanitizeApiKey(settings.geminiApiKey)
+            if (apiKey.isEmpty()) return@withContext AiTextResult(false, "", displayName, errorMessage = "Sem chave Gemini.")
+            val scaled = scaleBitmapCompact(bitmap, 1024)
+            val baos = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            val parts = JSONArray().apply {
+                put(JSONObject().put("text", question.ifBlank { "Analisa esta imagem em português." }))
+                put(JSONObject().put("inlineData", JSONObject().apply {
+                    put("mimeType", "image/jpeg")
+                    put("data", b64)
+                }))
             }
+            val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts))).toString()
+            var lastError = "Falha na visão Gemini."
+            for (model in candidateModels(settings.geminiModel)) {
+                val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}"
+                try {
+                    val req = Request.Builder().url(url).addHeader("x-goog-api-key", apiKey)
+                        .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+                    client.newCall(req).execute().use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        if (resp.isSuccessful) {
+                            val text = parseGeminiRestText(raw)
+                            if (text.isNotBlank()) return@withContext AiTextResult(true, text, "Gemini ($model)")
+                        } else {
+                            lastError = formatHttpApiError(resp.code, raw, "Gemini/$model")
+                        }
+                    }
+                } catch (e: Exception) {
+                    lastError = e.localizedMessage ?: "Erro de rede."
+                }
+            }
+            AiTextResult(false, "", displayName, errorMessage = lastError)
         }
 }
 
@@ -528,12 +614,20 @@ class OpenAiCompatibleProvider(
     private val keySelector: (RaphaelSettings) -> String,
     private val modelSelector: (RaphaelSettings) -> String,
     private val defaultModel: String,
+    private val fallbackModels: List<String> = emptyList(),
     private val extraHeaders: Map<String, String> = emptyMap(),
     private val appContext: Context? = null,
     private val client: OkHttpClient = defaultHttpClient()
 ) : AiProvider {
 
-    fun isConfigured(settings: RaphaelSettings): Boolean = keySelector(settings).trim().isNotEmpty()
+    fun isConfigured(settings: RaphaelSettings): Boolean = sanitizeApiKey(keySelector(settings)).isNotEmpty()
+
+    private fun candidateModels(settings: RaphaelSettings): List<String> = buildList {
+        val selected = modelSelector(settings).trim()
+        if (selected.isNotBlank()) add(selected)
+        if (defaultModel.isNotBlank()) add(defaultModel)
+        addAll(fallbackModels)
+    }.distinct()
 
     override suspend fun generateText(
         systemPrompt: String,
@@ -541,36 +635,53 @@ class OpenAiCompatibleProvider(
         history: List<Pair<String, String>>,
         settings: RaphaelSettings
     ): AiTextResult = withContext(Dispatchers.IO) {
-        val apiKey = keySelector(settings).trim()
-        if (apiKey.isEmpty()) return@withContext AiTextResult(false, "", displayName, errorMessage = "Sem chave.")
-        val model = modelSelector(settings).trim().ifBlank { defaultModel }
-        try {
-            val messages = JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", systemPrompt))
-                history.takeLast(6).forEach { (role, c) ->
-                    if (c.isNotBlank()) put(JSONObject().put("role", if (role == "USER") "user" else "assistant").put("content", c))
-                }
-                put(JSONObject().put("role", "user").put("content", userPrompt))
+        val apiKey = sanitizeApiKey(keySelector(settings))
+        if (apiKey.isEmpty()) return@withContext AiTextResult(false, "", displayName, errorMessage = "Chave de $displayName não configurada.")
+        val messages = JSONArray().apply {
+            put(JSONObject().put("role", "system").put("content", systemPrompt))
+            history.takeLast(6).forEach { (role, c) ->
+                if (c.isNotBlank()) put(JSONObject().put("role", if (role == "USER") "user" else "assistant").put("content", c))
             }
-            val body = JSONObject().put("model", model).put("messages", messages).toString()
-            val req = Request.Builder().url(endpointUrl).addHeader("Authorization", "Bearer $apiKey")
-                .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            extraHeaders.forEach { (k, v) -> req.addHeader(k, v) }
-            client.newCall(req.build()).execute().use { resp ->
-                val text = if (resp.isSuccessful) parseOpenAiMessage(resp.body?.string().orEmpty()) else ""
-                if (text.isNotBlank()) AiTextResult(true, text, displayName)
-                else AiTextResult(false, "", displayName, errorMessage = "HTTP ${resp.code}")
-            }
-        } catch (e: Exception) {
-            AiTextResult(false, "", displayName, errorMessage = e.localizedMessage)
+            put(JSONObject().put("role", "user").put("content", userPrompt))
         }
+
+        var lastError = "Sem resposta de $displayName."
+        for (model in candidateModels(settings)) {
+            val body = JSONObject().put("model", model).put("messages", messages).toString()
+            val reqBuilder = Request.Builder()
+                .url(endpointUrl)
+                .addHeader("Authorization", "Bearer $apiKey")
+                .addHeader("Accept", "application/json")
+                .addHeader("User-Agent", "RaphaelAI/1.0")
+                .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            extraHeaders.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
+            try {
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (resp.isSuccessful) {
+                        val text = parseOpenAiMessage(raw)
+                        if (text.isNotBlank()) return@withContext AiTextResult(true, text, "$displayName ($model)")
+                        lastError = "Resposta vazia de $displayName/$model."
+                    } else {
+                        lastError = formatHttpApiError(resp.code, raw, "$displayName/$model")
+                    }
+                }
+            } catch (e: Exception) {
+                lastError = "Erro de rede ($displayName): ${e.localizedMessage ?: "verifique internet"}"
+            }
+            // Stop retrying other models if key itself is definitively unauthorized
+            if (lastError.contains("401") || lastError.contains("invalid_api_key", ignoreCase = true) || lastError.contains("Incorrect API key", ignoreCase = true)) {
+                break
+            }
+        }
+        AiTextResult(false, "", displayName, errorMessage = lastError)
     }
 
     override suspend fun generateImage(prompt: String, settings: RaphaelSettings): AiImageResult =
-        AiImageResult(false, null, "Use Pollinations ou AI Horde", displayName)
+        AiImageResult(false, null, "Use Pollinations, Hugging Face ou AI Horde", displayName)
 
     override suspend fun analyzeImage(bitmap: Bitmap, question: String, settings: RaphaelSettings): AiTextResult =
-        AiTextResult(false, "", displayName, errorMessage = "Use Pollinations Vision.")
+        AiTextResult(false, "", displayName, errorMessage = "Use Gemini ou Pollinations Vision.")
 }
 
 private fun parseGeminiRestText(raw: String): String = try {
@@ -585,9 +696,54 @@ private fun parseGeminiRestText(raw: String): String = try {
 } catch (_: Exception) { "" }
 
 private fun parseOpenAiMessage(raw: String): String = try {
-    JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)
-        ?.optJSONObject("message")?.optString("content")?.trim().orEmpty()
+    val json = JSONObject(raw)
+    val choices = json.optJSONArray("choices")
+    choices?.optJSONObject(0)?.optJSONObject("message")?.optString("content")?.trim().orEmpty()
 } catch (_: Exception) { "" }
+
+private fun formatHttpApiError(code: Int, rawBody: String, label: String): String {
+    val extracted = try {
+        val obj = JSONObject(rawBody)
+        when {
+            obj.has("error") && obj.opt("error") is JSONObject ->
+                obj.getJSONObject("error").optString("message").ifBlank { obj.getJSONObject("error").optString("status") }
+            obj.has("error") -> obj.optString("error")
+            obj.has("message") -> obj.optString("message")
+            else -> ""
+        }
+    } catch (_: Exception) {
+        rawBody.take(140)
+    }.replace(Regex("\\s+"), " ").trim().take(180)
+
+    val friendly = when (code) {
+        401 -> "Chave inválida ou expirada"
+        402 -> "Sem saldo/créditos na conta"
+        403 -> "Acesso negado (verifique permissões/região da chave)"
+        404 -> "Modelo não encontrado"
+        429 -> "Limite de uso/quota atingido"
+        500, 502, 503 -> "Servidor temporariamente indisponível"
+        else -> "Erro HTTP $code"
+    }
+    return if (extracted.isNotBlank()) "$label • $friendly ($code): $extracted" else "$label • $friendly ($code)"
+}
+
+fun sanitizeApiKey(raw: String): String = raw
+    .replace(Regex("[\\u200B-\\u200D\\uFEFF\\r\\n\\t]"), "")
+    .trim()
+    .removePrefix("Bearer ")
+    .removePrefix("bearer ")
+    .trim('"', '\'', ' ')
+
+fun detectWrongKeyProviderHint(apiKey: String): String? = when {
+    apiKey.startsWith("AIza") -> "Google Gemini"
+    apiKey.startsWith("sk-or-v1-") -> "OpenRouter"
+    apiKey.startsWith("gsk_") -> "Groq"
+    apiKey.startsWith("xai-") -> "xAI Grok"
+    apiKey.startsWith("hf_") -> "Hugging Face"
+    apiKey.startsWith("tvly-") -> "Tavily Busca Web"
+    apiKey.startsWith("sk-") -> "OpenAI"
+    else -> null
+}
 
 private fun scaleBitmapCompact(bitmap: Bitmap, maxDim: Int): Bitmap {
     val maxSide = maxOf(bitmap.width, bitmap.height)
@@ -602,7 +758,7 @@ private fun scaleBitmapCompact(bitmap: Bitmap, maxDim: Int): Bitmap {
 }
 
 fun maskApiKey(raw: String): String {
-    val clean = raw.trim()
+    val clean = sanitizeApiKey(raw)
     if (clean.isEmpty()) return "Sem chave"
     return if (clean.length <= 4) "····$clean" else "····${clean.takeLast(4)}"
 }
@@ -617,4 +773,4 @@ fun countConfiguredAiKeys(settings: RaphaelSettings): Int = listOf(
     settings.huggingFaceApiKey,
     settings.webSearchApiKey,
     settings.elevenLabsApiKey
-).count { it.isNotBlank() }
+).count { sanitizeApiKey(it).isNotEmpty() }
