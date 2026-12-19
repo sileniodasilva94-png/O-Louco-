@@ -188,7 +188,7 @@ fun RaphaelHubScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "1988004 • ${settings.userTitle}",
+                        text = "1988004 • v2.0 • ${settings.userTitle}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

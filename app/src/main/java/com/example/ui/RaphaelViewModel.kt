@@ -7,7 +7,9 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.AIOrchestrator
+import com.example.ai.CurrentModelDefaults
 import com.example.ai.KeylessArea
+import com.example.ai.LiveModelDiscovery
 import com.example.ai.MissionStep
 import com.example.ai.OfflineComandos
 import com.example.ai.RaphaelAI
@@ -147,6 +149,12 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     private val _isDiagnosingKeys = MutableStateFlow(false)
     val isDiagnosingKeys: StateFlow<Boolean> = _isDiagnosingKeys.asStateFlow()
+
+    private val _liveModels = MutableStateFlow<Map<AiProviderType, List<String>>>(emptyMap())
+    val liveModels: StateFlow<Map<AiProviderType, List<String>>> = _liveModels.asStateFlow()
+
+    private val _isLoadingModels = MutableStateFlow(false)
+    val isLoadingModels: StateFlow<Boolean> = _isLoadingModels.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -388,12 +396,13 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                val sources = orchestrator.performWebResearch(query)
+                val current = config.currentSettings()
+                val sources = orchestrator.performWebResearch(query, current.webSearchApiKey)
                 _researchResults.value = sources
                 _researchReferenceImage.value = orchestrator.resolveReferenceImageUrl(query, sources)
                 val output = orchestrator.processTextOrMission(
                     userInput = "Pesquisa e compara fontes sobre: $query",
-                    settings = config.currentSettings(),
+                    settings = current,
                     forcedAgent = RaphaelAgent.PESQUISA
                 )
                 _researchSummary.value = output.text
@@ -600,46 +609,60 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     fun saveFreeAiProviderConfig(type: AiProviderType, apiKey: String, model: String) {
         viewModelScope.launch {
-            val cleanKey = apiKey.trim()
-            val cleanModel = model.trim()
+            val cleanKey = sanitizeApiKey(apiKey)
+            val cleanModel = CurrentModelDefaults.upgradeIfDeprecated(type, model)
             config.updateSettings { s ->
                 when (type) {
-                    AiProviderType.GEMINI_REST -> s.copy(
-                        geminiApiKey = cleanKey,
-                        geminiModel = cleanModel.ifBlank { "gemini-2.5-flash" }
-                    )
-                    AiProviderType.OPENAI -> s.copy(
-                        openAiApiKey = cleanKey,
-                        openAiModel = cleanModel.ifBlank { "gpt-4o-mini" }
-                    )
-                    AiProviderType.XAI_GROK -> s.copy(
-                        xaiApiKey = cleanKey,
-                        xaiModel = cleanModel.ifBlank { "grok-2-latest" }
-                    )
-                    AiProviderType.GROQ -> s.copy(
-                        groqApiKey = cleanKey,
-                        groqModel = cleanModel.ifBlank { "llama-3.3-70b-versatile" }
-                    )
-                    AiProviderType.OPENROUTER -> s.copy(
-                        openRouterApiKey = cleanKey,
-                        openRouterModel = cleanModel.ifBlank { "meta-llama/llama-3.3-70b-instruct:free" }
-                    )
-                    AiProviderType.MISTRAL -> s.copy(
-                        mistralApiKey = cleanKey,
-                        mistralModel = cleanModel.ifBlank { "mistral-small-latest" }
-                    )
-                    AiProviderType.HUGGINGFACE -> s.copy(
-                        huggingFaceApiKey = cleanKey,
-                        huggingFaceModel = cleanModel.ifBlank { "Qwen/Qwen2.5-72B-Instruct" }
-                    )
-                    AiProviderType.POLLINATIONS -> s.copy(
-                        pollinationsApiKey = cleanKey,
-                        pollinationsTextModel = cleanModel.ifBlank { "openai" }
-                    )
+                    AiProviderType.GEMINI_REST -> s.copy(geminiApiKey = cleanKey, geminiModel = cleanModel)
+                    AiProviderType.OPENAI -> s.copy(openAiApiKey = cleanKey, openAiModel = cleanModel)
+                    AiProviderType.XAI_GROK -> s.copy(xaiApiKey = cleanKey, xaiModel = cleanModel)
+                    AiProviderType.GROQ -> s.copy(groqApiKey = cleanKey, groqModel = cleanModel)
+                    AiProviderType.OPENROUTER -> s.copy(openRouterApiKey = cleanKey, openRouterModel = cleanModel)
+                    AiProviderType.MISTRAL -> s.copy(mistralApiKey = cleanKey, mistralModel = cleanModel)
+                    AiProviderType.HUGGINGFACE -> s.copy(huggingFaceApiKey = cleanKey, huggingFaceModel = cleanModel)
+                    AiProviderType.POLLINATIONS -> s.copy(pollinationsApiKey = cleanKey, pollinationsTextModel = model.trim().ifBlank { "openai" })
                     else -> s
                 }
             }
             _statusToast.value = "${type.displayName.substringBefore(" (")} guardado e ligado ao chat principal."
+        }
+    }
+
+    fun saveProviderModel(type: AiProviderType, model: String) {
+        val clean = model.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            config.updateSettings { s ->
+                when (type) {
+                    AiProviderType.GEMINI_REST -> s.copy(geminiModel = clean)
+                    AiProviderType.OPENAI -> s.copy(openAiModel = clean)
+                    AiProviderType.XAI_GROK -> s.copy(xaiModel = clean)
+                    AiProviderType.GROQ -> s.copy(groqModel = clean)
+                    AiProviderType.OPENROUTER -> s.copy(openRouterModel = clean)
+                    AiProviderType.MISTRAL -> s.copy(mistralModel = clean)
+                    AiProviderType.HUGGINGFACE -> s.copy(huggingFaceModel = clean)
+                    else -> s
+                }
+            }
+            _statusToast.value = "Modelo de ${type.displayName} definido para $clean."
+        }
+    }
+
+    fun refreshLiveModels(type: AiProviderType) {
+        viewModelScope.launch {
+            _isLoadingModels.value = true
+            try {
+                val s = config.currentSettings()
+                val models = orchestrator.discoverModelsFor(type, s, forceRefresh = true)
+                _liveModels.value = _liveModels.value + (type to models)
+                if (models.isNotEmpty()) {
+                    _statusToast.value = "${models.size} modelos atuais encontrados para ${type.displayName}."
+                } else {
+                    _statusToast.value = "Não foi possível listar modelos de ${type.displayName}."
+                }
+            } finally {
+                _isLoadingModels.value = false
+            }
         }
     }
 
@@ -650,15 +673,17 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
     fun saveKeyAndSelectProvider(type: AiProviderType, apiKey: String, selectIfNotBlank: Boolean = true) {
         viewModelScope.launch {
             val cleanKey = sanitizeApiKey(apiKey)
+            val cacheTag = if (type == AiProviderType.GEMINI_REST) "gemini" else type.name.lowercase()
+            LiveModelDiscovery.clearFor(cacheTag)
             config.updateSettings { s ->
                 val updated = when (type) {
-                    AiProviderType.GEMINI_REST -> s.copy(geminiApiKey = cleanKey)
-                    AiProviderType.OPENAI -> s.copy(openAiApiKey = cleanKey)
-                    AiProviderType.XAI_GROK -> s.copy(xaiApiKey = cleanKey)
-                    AiProviderType.OPENROUTER -> s.copy(openRouterApiKey = cleanKey)
-                    AiProviderType.GROQ -> s.copy(groqApiKey = cleanKey)
-                    AiProviderType.MISTRAL -> s.copy(mistralApiKey = cleanKey)
-                    AiProviderType.HUGGINGFACE -> s.copy(huggingFaceApiKey = cleanKey)
+                    AiProviderType.GEMINI_REST -> s.copy(geminiApiKey = cleanKey, geminiModel = CurrentModelDefaults.upgradeIfDeprecated(type, s.geminiModel))
+                    AiProviderType.OPENAI -> s.copy(openAiApiKey = cleanKey, openAiModel = CurrentModelDefaults.upgradeIfDeprecated(type, s.openAiModel))
+                    AiProviderType.XAI_GROK -> s.copy(xaiApiKey = cleanKey, xaiModel = CurrentModelDefaults.upgradeIfDeprecated(type, s.xaiModel))
+                    AiProviderType.OPENROUTER -> s.copy(openRouterApiKey = cleanKey, openRouterModel = CurrentModelDefaults.upgradeIfDeprecated(type, s.openRouterModel))
+                    AiProviderType.GROQ -> s.copy(groqApiKey = cleanKey, groqModel = CurrentModelDefaults.upgradeIfDeprecated(type, s.groqModel))
+                    AiProviderType.MISTRAL -> s.copy(mistralApiKey = cleanKey, mistralModel = CurrentModelDefaults.upgradeIfDeprecated(type, s.mistralModel))
+                    AiProviderType.HUGGINGFACE -> s.copy(huggingFaceApiKey = cleanKey, huggingFaceModel = CurrentModelDefaults.upgradeIfDeprecated(type, s.huggingFaceModel))
                     else -> s
                 }
                 if (selectIfNotBlank && cleanKey.isNotBlank()) updated.copy(activeProvider = type) else updated
@@ -666,10 +691,20 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             if (cleanKey.isNotBlank()) {
                 val s = config.currentSettings()
                 val res = orchestrator.testProviderConnection(type, s)
+                val discovered = orchestrator.discoverModelsFor(type, s, forceRefresh = true)
+                if (discovered.isNotEmpty()) {
+                    _liveModels.value = _liveModels.value + (type to discovered)
+                }
+                // Persist whichever live current model actually succeeded so the user sees it immediately
+                val workedModel = Regex("\\(([^)]+)\\)!$").find(res.second)?.groupValues?.getOrNull(1)?.trim()
+                if (res.first && !workedModel.isNullOrBlank()) {
+                    saveProviderModel(type, workedModel)
+                }
                 _keylessStatus.value = res
                 _keyDiagnostics.value = _keyDiagnostics.value + (type.displayName to res)
                 _statusToast.value = res.second
             } else {
+                _liveModels.value = _liveModels.value - type
                 _statusToast.value = "Chave de ${type.displayName} removida."
             }
         }
@@ -744,17 +779,17 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             _aiTestingProviders.value = _aiTestingProviders.value + type
             try {
                 val base = config.currentSettings()
-                val k = draftKey.trim()
-                val m = draftModel.trim()
+                val k = sanitizeApiKey(draftKey)
+                val m = CurrentModelDefaults.upgradeIfDeprecated(type, draftModel)
                 val patched = when (type) {
-                    AiProviderType.GEMINI_REST -> base.copy(geminiApiKey = k, geminiModel = m.ifBlank { "gemini-2.5-flash" })
-                    AiProviderType.OPENAI -> base.copy(openAiApiKey = k, openAiModel = m.ifBlank { "gpt-4o-mini" })
-                    AiProviderType.XAI_GROK -> base.copy(xaiApiKey = k, xaiModel = m.ifBlank { "grok-2-latest" })
-                    AiProviderType.GROQ -> base.copy(groqApiKey = k, groqModel = m.ifBlank { "llama-3.3-70b-versatile" })
-                    AiProviderType.OPENROUTER -> base.copy(openRouterApiKey = k, openRouterModel = m.ifBlank { "meta-llama/llama-3.3-70b-instruct:free" })
-                    AiProviderType.MISTRAL -> base.copy(mistralApiKey = k, mistralModel = m.ifBlank { "mistral-small-latest" })
-                    AiProviderType.HUGGINGFACE -> base.copy(huggingFaceApiKey = k, huggingFaceModel = m.ifBlank { "Qwen/Qwen2.5-72B-Instruct" })
-                    AiProviderType.POLLINATIONS -> base.copy(pollinationsApiKey = k, pollinationsTextModel = m.ifBlank { "openai" })
+                    AiProviderType.GEMINI_REST -> base.copy(geminiApiKey = k, geminiModel = m)
+                    AiProviderType.OPENAI -> base.copy(openAiApiKey = k, openAiModel = m)
+                    AiProviderType.XAI_GROK -> base.copy(xaiApiKey = k, xaiModel = m)
+                    AiProviderType.GROQ -> base.copy(groqApiKey = k, groqModel = m)
+                    AiProviderType.OPENROUTER -> base.copy(openRouterApiKey = k, openRouterModel = m)
+                    AiProviderType.MISTRAL -> base.copy(mistralApiKey = k, mistralModel = m)
+                    AiProviderType.HUGGINGFACE -> base.copy(huggingFaceApiKey = k, huggingFaceModel = m)
+                    AiProviderType.POLLINATIONS -> base.copy(pollinationsApiKey = k, pollinationsTextModel = draftModel.trim().ifBlank { "openai" })
                     else -> base
                 }
                 val result = orchestrator.testProviderConnection(type, patched)
@@ -834,14 +869,14 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             config.updateSettings {
                 it.copy(
-                    geminiApiKey = geminiKey.trim(),
-                    groqApiKey = groqKey.trim(),
-                    openRouterApiKey = openRouterKey.trim(),
+                    geminiApiKey = sanitizeApiKey(geminiKey),
+                    groqApiKey = sanitizeApiKey(groqKey),
+                    openRouterApiKey = sanitizeApiKey(openRouterKey),
                     ollamaBaseUrl = ollamaUrl.trim(),
                     ollamaModel = ollamaModel.trim().ifBlank { "llama3.2" },
-                    huggingFaceApiKey = huggingFaceKey.trim(),
+                    huggingFaceApiKey = sanitizeApiKey(huggingFaceKey),
                     ttsApiEndpoint = edgeTtsUrl.trim(),
-                    elevenLabsApiKey = elevenKey.trim(),
+                    elevenLabsApiKey = sanitizeApiKey(elevenKey),
                     elevenLabsVoiceId = elevenVoiceId.trim().ifBlank { "pNInz6obpgDQGcFmaJgB" }
                 )
             }

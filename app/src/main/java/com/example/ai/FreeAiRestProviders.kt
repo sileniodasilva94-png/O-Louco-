@@ -274,12 +274,13 @@ object KeylessAiEngines {
         prompt: String
     ): AiImageResult = withContext(Dispatchers.IO) {
         val label = "Hugging Face (FLUX.1-schnell)"
-        if (apiKey.isBlank()) return@withContext AiImageResult(false, null, "Sem token HF", label)
+        val cleanKey = sanitizeApiKey(apiKey)
+        if (cleanKey.isEmpty()) return@withContext AiImageResult(false, null, "Sem token HF", label)
         try {
             val payload = JSONObject().put("inputs", prompt.trim().take(350)).toString()
             val req = Request.Builder()
                 .url("https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell")
-                .addHeader("Authorization", "Bearer ${apiKey.trim()}")
+                .addHeader("Authorization", "Bearer $cleanKey")
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
             client.newCall(req).execute().use { resp ->
@@ -342,8 +343,8 @@ object KeylessAiEngines {
         query: String,
         apiKey: String
     ): List<ResearchSource> = withContext(Dispatchers.IO) {
-        val cleanKey = apiKey.trim()
-        if (cleanKey.isBlank()) return@withContext emptyList()
+        val cleanKey = sanitizeApiKey(apiKey)
+        if (cleanKey.isEmpty()) return@withContext emptyList()
         val results = mutableListOf<ResearchSource>()
         if (cleanKey.startsWith("tvly-", ignoreCase = true)) {
             runCatching {
@@ -409,8 +410,310 @@ object KeylessAiEngines {
 }
 
 /**
- * Direct Google Gemini REST provider with automatic multi-model fallback,
- * x-goog-api-key header, real error extraction, Google Search grounding, and WAV audio transcription.
+ * Single source of truth for active current default models (no retired legacy IDs).
+ * Old model slugs persisted in DataStore are automatically replaced by live discovery.
+ */
+object CurrentModelDefaults {
+    const val GEMINI = "gemini-flash-latest"
+    val GEMINI_FALLBACKS = listOf("gemini-3.8-flash", "gemini-pro-latest", "gemini-3.1-pro-preview")
+
+    const val OPENAI = "gpt-6-luna"
+    val OPENAI_FALLBACKS = listOf("gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra")
+
+    const val XAI_GROK = "grok-4.3"
+    val XAI_GROK_FALLBACKS = listOf("grok-4.5", "grok-4.6", "grok-4.7")
+
+    const val GROQ = "openai/gpt-oss-120b"
+    val GROQ_FALLBACKS = listOf("openai/gpt-oss-20b", "llama-3.3-70b-versatile")
+
+    const val OPENROUTER = "openrouter/free"
+    val OPENROUTER_FALLBACKS = listOf(
+        "google/gemma-4-31b-it:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "nvidia/nemotron-3.5-lightning:free",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "z-ai/glm-5.3:free"
+    )
+
+    const val MISTRAL = "mistral-small-latest"
+    val MISTRAL_FALLBACKS = listOf("mistral-medium-latest", "mistral-large-latest", "open-mistral-nemo")
+
+    const val HUGGINGFACE = "deepseek-ai/DeepSeek-R1:fastest"
+    val HUGGINGFACE_FALLBACKS = listOf("meta-llama/Llama-3.1-8B-Instruct:fastest", "Qwen/Qwen2.5-72B-Instruct:fastest")
+
+    private val DEPRECATED_EXACT = setOf(
+        "gemini-1.0-pro",
+        "gemini-1.5-flash",
+        "gemini-1.5-flash-8b",
+        "gemini-1.5-pro",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
+        "gemini-2.0-flash-exp",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-pro-preview",
+        "gpt-3.5-turbo",
+        "gpt-4",
+        "gpt-4-turbo",
+        "gpt-4o",
+        "gpt-4o-mini",
+        "gpt-4.1",
+        "gpt-4.1-mini",
+        "gpt-4.1-nano",
+        "grok-beta",
+        "grok-2",
+        "grok-2-latest",
+        "grok-2-1212",
+        "grok-3",
+        "grok-3-mini",
+        "grok-3-latest",
+        "gemma2-9b-it",
+        "mixtral-8x7b-32768",
+        "llama3-8b-8192",
+        "llama3-70b-8192",
+        "google/gemini-2.0-flash-exp:free",
+        "meta-llama/llama-3.2-3b-instruct:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "deepseek/deepseek-chat-v3-0324:free",
+        "mistralai/mistral-small-3.1-24b-instruct:free",
+        "mistral-small-2506"
+    )
+
+    fun isDeprecatedModel(modelId: String): Boolean {
+        val m = modelId.trim().lowercase()
+        if (m.isEmpty()) return false
+        return m in DEPRECATED_EXACT ||
+            m.startsWith("gemini-1.5") ||
+            m.startsWith("gemini-2.0") ||
+            m.startsWith("grok-2") ||
+            m.startsWith("grok-beta") ||
+            m.startsWith("gpt-3.5") ||
+            m.startsWith("gpt-4o") ||
+            m.startsWith("gpt-4.1")
+    }
+
+    fun defaultFor(type: AiProviderType): String = when (type) {
+        AiProviderType.GEMINI_REST -> GEMINI
+        AiProviderType.OPENAI -> OPENAI
+        AiProviderType.XAI_GROK -> XAI_GROK
+        AiProviderType.GROQ -> GROQ
+        AiProviderType.OPENROUTER -> OPENROUTER
+        AiProviderType.MISTRAL -> MISTRAL
+        AiProviderType.HUGGINGFACE -> HUGGINGFACE
+        AiProviderType.POLLINATIONS -> "openai"
+        else -> ""
+    }
+
+    fun upgradeIfDeprecated(type: AiProviderType, modelId: String): String {
+        val clean = modelId.trim()
+        return if (clean.isBlank() || isDeprecatedModel(clean)) defaultFor(type) else clean
+    }
+}
+
+/**
+ * Live `/models` discovery cache so Raphael always finds and uses ONLY models
+ * currently active on the user's own API key — even when providers retire old models.
+ */
+object LiveModelDiscovery {
+    private const val CACHE_TTL_MS = 10 * 60 * 1000L
+    private data class CacheEntry(val fetchedAt: Long, val models: List<String>)
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, CacheEntry>()
+
+    private fun cacheKey(tag: String, apiKey: String): String =
+        "$tag:${apiKey.takeLast(6)}:${apiKey.length}"
+
+    fun clearFor(tag: String) {
+        cache.keys.removeAll { it.startsWith("$tag:") }
+    }
+
+    private fun isExcludedNonChatModel(id: String): Boolean {
+        val lower = id.lowercase()
+        val banned = listOf(
+            "embed", "whisper", "tts", "dall-e", "imagen", "veo", "sora", "lyria",
+            "moderation", "realtime", "transcribe", "rerank", "babbage", "davinci",
+            "curie", "ada", "prompt-guard", "guard-", "aqa", "robotics",
+            "computer-use", "native-audio", "live-preview", "image-gen", "imagine"
+        )
+        return banned.any { lower.contains(it) } || CurrentModelDefaults.isDeprecatedModel(lower)
+    }
+
+    suspend fun fetchGeminiModels(
+        client: OkHttpClient,
+        apiKey: String,
+        forceRefresh: Boolean = false
+    ): List<String> = withContext(Dispatchers.IO) {
+        val cleanKey = sanitizeApiKey(apiKey)
+        if (cleanKey.isEmpty()) return@withContext emptyList()
+        val ck = cacheKey("gemini", cleanKey)
+        if (!forceRefresh) {
+            cache[ck]?.takeIf { System.currentTimeMillis() - it.fetchedAt < CACHE_TTL_MS }?.let {
+                return@withContext it.models
+            }
+        }
+        val discovered = mutableListOf<String>()
+        runCatching {
+            val req = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${URLEncoder.encode(cleanKey, "UTF-8")}")
+                .addHeader("x-goog-api-key", cleanKey)
+                .addHeader("Accept", "application/json")
+                .addHeader("User-Agent", "RaphaelAI/2.0")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val json = JSONObject(resp.body?.string().orEmpty())
+                val arr = json.optJSONArray("models") ?: return@use
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                    var supportsGenerate = false
+                    for (j in 0 until methods.length()) {
+                        if (methods.optString(j) == "generateContent") {
+                            supportsGenerate = true
+                            break
+                        }
+                    }
+                    if (!supportsGenerate) continue
+                    val rawName = obj.optString("name").removePrefix("models/").trim()
+                    if (rawName.isNotBlank() && !isExcludedNonChatModel(rawName)) {
+                        discovered.add(rawName)
+                    }
+                }
+            }
+        }
+        val sorted = discovered.distinct().sortedByDescending { name ->
+            val l = name.lowercase()
+            when {
+                l == "gemini-flash-latest" -> 1000
+                l.contains("flash") && !l.contains("lite") && !l.contains("exp") && !l.contains("preview") -> 900
+                l.contains("flash-lite") && !l.contains("exp") -> 820
+                l.contains("flash") -> 800
+                l == "gemini-pro-latest" -> 760
+                l.startsWith("gemini-4") -> 740
+                l.startsWith("gemini-3") -> 720
+                l.contains("pro") -> 650
+                else -> 500
+            }
+        }
+        if (sorted.isNotEmpty()) {
+            cache[ck] = CacheEntry(System.currentTimeMillis(), sorted)
+        }
+        sorted
+    }
+
+    suspend fun fetchOpenAiCompatibleModels(
+        client: OkHttpClient,
+        tag: String,
+        modelsEndpointUrl: String,
+        apiKey: String,
+        extraHeaders: Map<String, String> = emptyMap(),
+        preferFreeModels: Boolean = false,
+        forceRefresh: Boolean = false
+    ): List<String> = withContext(Dispatchers.IO) {
+        val cleanKey = sanitizeApiKey(apiKey)
+        if (cleanKey.isEmpty() || modelsEndpointUrl.isBlank()) return@withContext emptyList()
+        val ck = cacheKey(tag, cleanKey)
+        if (!forceRefresh) {
+            cache[ck]?.takeIf { System.currentTimeMillis() - it.fetchedAt < CACHE_TTL_MS }?.let {
+                return@withContext it.models
+            }
+        }
+        val discovered = mutableListOf<String>()
+        runCatching {
+            val rb = Request.Builder()
+                .url(modelsEndpointUrl)
+                .addHeader("Authorization", "Bearer $cleanKey")
+                .addHeader("Accept", "application/json")
+                .addHeader("User-Agent", "RaphaelAI/2.0")
+                .get()
+            extraHeaders.forEach { (k, v) -> rb.addHeader(k, v) }
+            client.newCall(rb.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val raw = resp.body?.string().orEmpty()
+                val arr = JSONObject(raw).optJSONArray("data") ?: return@use
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    if (id.isNotBlank() && !isExcludedNonChatModel(id)) {
+                        discovered.add(id)
+                    }
+                }
+            }
+        }
+        val filtered = if (preferFreeModels) {
+            val freeOnly = discovered.filter { it == "openrouter/free" || it.endsWith(":free") }
+            if (freeOnly.isNotEmpty()) freeOnly else discovered
+        } else {
+            discovered
+        }
+        val sorted = filtered.distinct().sortedByDescending { id ->
+            val l = id.lowercase()
+            when {
+                preferFreeModels && l == "openrouter/free" -> 1000
+                preferFreeModels && l.endsWith(":free") && l.contains("gemma-4") -> 920
+                preferFreeModels && l.endsWith(":free") && l.contains("nemotron") -> 900
+                preferFreeModels && l.endsWith(":free") && l.contains("glm") -> 880
+                preferFreeModels && l.endsWith(":free") -> 850
+                l.contains("gpt-6-luna") -> 960
+                l.contains("gpt-6.1") -> 940
+                l.contains("gpt-6.2") -> 920
+                l.contains("gpt-6.3") -> 900
+                l.startsWith("gpt-6") -> 880
+                l.startsWith("gpt-5") -> 800
+                l == "grok-4.3" -> 960
+                l.startsWith("grok-4.7") -> 940
+                l.startsWith("grok-4.6") -> 930
+                l.startsWith("grok-4.5") -> 920
+                l.startsWith("grok-4") -> 900
+                l.contains("gpt-oss-120b") -> 950
+                l.contains("gpt-oss-20b") -> 930
+                l.contains("mistral-small-latest") -> 950
+                l.contains("mistral-medium-latest") -> 900
+                l.contains("mistral-large-latest") -> 880
+                l.contains("deepseek-r1") -> 940
+                l.contains("llama-3.3") -> 860
+                l.contains("llama-4") -> 890
+                l.contains("latest") -> 840
+                else -> 500
+            }
+        }
+        if (sorted.isNotEmpty()) {
+            cache[ck] = CacheEntry(System.currentTimeMillis(), sorted.take(40))
+        }
+        sorted.take(40)
+    }
+}
+
+private fun isModelUnavailableError(code: Int, message: String): Boolean {
+    if (code == 404 || code == 410) return true
+    val l = message.lowercase()
+    return l.contains("not found") ||
+        l.contains("does not exist") ||
+        l.contains("deprecated") ||
+        l.contains("decommissioned") ||
+        l.contains("retired") ||
+        l.contains("no longer available") ||
+        l.contains("unknown model") ||
+        l.contains("invalid model") ||
+        l.contains("model_not_found") ||
+        l.contains("unsupported model")
+}
+
+private fun isInvalidAuthError(code: Int, message: String): Boolean {
+    if (code == 401) return true
+    val l = message.lowercase()
+    return l.contains("api key not valid") ||
+        l.contains("api_key_invalid") ||
+        l.contains("invalid_api_key") ||
+        l.contains("incorrect api key") ||
+        l.contains("invalid x-api-key") ||
+        l.contains("unauthorized")
+}
+
+/**
+ * Direct Google Gemini REST provider with automatic current-model resolution,
+ * live `/v1beta/models` discovery, real error extraction, Google Search grounding,
+ * and WAV audio transcription.
  */
 class GeminiRestProvider(
     private val context: Context,
@@ -422,10 +725,18 @@ class GeminiRestProvider(
 
     fun isConfigured(settings: RaphaelSettings): Boolean = sanitizeApiKey(settings.geminiApiKey).isNotEmpty()
 
-    private fun candidateModels(preferred: String): List<String> = buildList {
-        val clean = preferred.trim()
-        if (clean.isNotBlank()) add(clean)
-        addAll(listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"))
+    suspend fun discoverModels(settings: RaphaelSettings, forceRefresh: Boolean = false): List<String> {
+        val live = LiveModelDiscovery.fetchGeminiModels(client, settings.geminiApiKey, forceRefresh)
+        return live.ifEmpty {
+            listOf(CurrentModelDefaults.GEMINI) + CurrentModelDefaults.GEMINI_FALLBACKS
+        }.distinct()
+    }
+
+    private fun initialCandidates(preferred: String): List<String> = buildList {
+        val upgraded = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.GEMINI_REST, preferred)
+        if (upgraded.isNotBlank()) add(upgraded)
+        add(CurrentModelDefaults.GEMINI)
+        addAll(CurrentModelDefaults.GEMINI_FALLBACKS)
     }.distinct()
 
     override suspend fun generateText(
@@ -441,6 +752,64 @@ class GeminiRestProvider(
         history: List<Pair<String, String>>,
         settings: RaphaelSettings
     ): AiTextResult = generateTextInternal(systemPrompt, userPrompt, history, settings, useGoogleSearchGrounding = true)
+
+    private suspend fun executeGenerateCall(
+        apiKey: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        history: List<Pair<String, String>>,
+        useGoogleSearchGrounding: Boolean
+    ): Triple<Boolean, String, Pair<Int, String>> = withContext(Dispatchers.IO) {
+        val contents = JSONArray().apply {
+            history.takeLast(6).forEach { (role, msg) ->
+                if (msg.isNotBlank()) {
+                    put(JSONObject().apply {
+                        put("role", if (role == "USER") "user" else "model")
+                        put("parts", JSONArray().put(JSONObject().put("text", msg)))
+                    })
+                }
+            }
+            put(JSONObject().apply {
+                put("role", "user")
+                put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+            })
+        }
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}"
+        val payloadObj = JSONObject().apply {
+            put("systemInstruction", JSONObject().apply {
+                put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
+            })
+            put("contents", contents)
+            if (useGoogleSearchGrounding) {
+                put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            }
+        }
+        try {
+            val req = Request.Builder()
+                .url(url)
+                .addHeader("x-goog-api-key", apiKey)
+                .addHeader("Accept", "application/json")
+                .addHeader("User-Agent", "RaphaelAI/2.0")
+                .post(payloadObj.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    val text = parseGeminiRestText(raw)
+                    if (text.isNotBlank()) {
+                        Triple(true, text, resp.code to "")
+                    } else {
+                        Triple(false, "", resp.code to "Resposta vazia do modelo $model.")
+                    }
+                } else {
+                    Triple(false, "", resp.code to formatHttpApiError(resp.code, raw, "Gemini/$model"))
+                }
+            }
+        } catch (e: Exception) {
+            Triple(false, "", 0 to "Erro de rede (Gemini): ${e.localizedMessage ?: "verifique internet"}")
+        }
+    }
 
     private suspend fun generateTextInternal(
         systemPrompt: String,
@@ -458,70 +827,46 @@ class GeminiRestProvider(
             }
         }
 
-        val contents = JSONArray().apply {
-            history.takeLast(6).forEach { (role, msg) ->
-                if (msg.isNotBlank()) {
-                    put(JSONObject().apply {
-                        put("role", if (role == "USER") "user" else "model")
-                        put("parts", JSONArray().put(JSONObject().put("text", msg)))
-                    })
-                }
+        val tried = linkedSetOf<String>()
+        var lastError = "Sem resposta do Gemini."
+        var needLiveDiscovery = false
+
+        // Phase 1: Try current active defaults first (fast path)
+        for (model in initialCandidates(settings.geminiModel)) {
+            tried.add(model)
+            val (ok, text, errPair) = executeGenerateCall(apiKey, model, systemPrompt, userPrompt, history, useGoogleSearchGrounding)
+            if (ok) {
+                return@withContext AiTextResult(
+                    true,
+                    text,
+                    if (useGoogleSearchGrounding) "Gemini + Search ($model)" else "Gemini ($model)"
+                )
             }
-            put(JSONObject().apply {
-                put("role", "user")
-                put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
-            })
+            val (code, errMsg) = errPair
+            if (useGoogleSearchGrounding && (code == 400 || code == 403 || code == 429)) {
+                val (ok2, text2, _) = executeGenerateCall(apiKey, model, systemPrompt, userPrompt, history, false)
+                if (ok2) return@withContext AiTextResult(true, text2, "Gemini ($model)")
+            }
+            lastError = errMsg
+            if (isInvalidAuthError(code, errMsg)) {
+                return@withContext AiTextResult(false, "", displayName, errorMessage = errMsg)
+            }
+            if (isModelUnavailableError(code, errMsg)) needLiveDiscovery = true
         }
 
-        var lastError = "Sem resposta do Gemini."
-        for (model in candidateModels(settings.geminiModel)) {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}"
-            val payloadObj = JSONObject().apply {
-                put("systemInstruction", JSONObject().apply {
-                    put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
-                })
-                put("contents", contents)
-                if (useGoogleSearchGrounding) {
-                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
-                }
+        // Phase 2: Query live `/v1beta/models` from the user's OWN key and retry with real active models!
+        val liveModels = LiveModelDiscovery.fetchGeminiModels(client, apiKey, forceRefresh = needLiveDiscovery)
+            .filterNot { it in tried }
+            .take(5)
+        for (model in liveModels) {
+            tried.add(model)
+            val (ok, text, errPair) = executeGenerateCall(apiKey, model, systemPrompt, userPrompt, history, false)
+            if (ok) {
+                return@withContext AiTextResult(true, text, "Gemini ($model)")
             }
-            val attempt = try {
-                val req = Request.Builder()
-                    .url(url)
-                    .addHeader("x-goog-api-key", apiKey)
-                    .addHeader("Accept", "application/json")
-                    .addHeader("User-Agent", "RaphaelAI/1.0")
-                    .post(payloadObj.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
-                    if (resp.isSuccessful) {
-                        val text = parseGeminiRestText(raw)
-                        if (text.isNotBlank()) {
-                            return@withContext AiTextResult(
-                                true,
-                                text,
-                                if (useGoogleSearchGrounding) "Gemini + Search ($model)" else "Gemini ($model)"
-                            )
-                        }
-                        "Resposta vazia do modelo $model."
-                    } else {
-                        // Retry same model without grounding if free tier blocks google_search tool
-                        if (useGoogleSearchGrounding && (resp.code == 400 || resp.code == 403 || resp.code == 429)) {
-                            val noGround = generateTextInternal(systemPrompt, userPrompt, history, settings, false)
-                            if (noGround.success) return@withContext noGround
-                        }
-                        formatHttpApiError(resp.code, raw, "Gemini/$model")
-                    }
-                }
-            } catch (e: Exception) {
-                "Erro de rede (Gemini): ${e.localizedMessage ?: "verifique internet"}"
-            }
-            lastError = attempt
-            // Stop retrying other models if key itself is definitively invalid
-            if (lastError.contains("401") || lastError.contains("API key not valid", ignoreCase = true) || lastError.contains("API_KEY_INVALID", ignoreCase = true)) {
-                break
-            }
+            val (code, errMsg) = errPair
+            lastError = errMsg
+            if (isInvalidAuthError(code, errMsg)) break
         }
         AiTextResult(false, "", displayName, errorMessage = lastError)
     }
@@ -541,7 +886,8 @@ class GeminiRestProvider(
         }
         val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts))).toString()
         var lastError = "Falha na transcrição áudio Gemini."
-        for (model in candidateModels(settings.geminiModel)) {
+        val candidates = (initialCandidates(settings.geminiModel) + LiveModelDiscovery.fetchGeminiModels(client, apiKey)).distinct().take(6)
+        for (model in candidates) {
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}"
             val req = Request.Builder().url(url).addHeader("x-goog-api-key", apiKey)
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
@@ -551,11 +897,14 @@ class GeminiRestProvider(
                     if (resp.isSuccessful) {
                         val txt = parseGeminiRestText(raw).trim().trim('"', '\'', '.', ' ')
                         if (txt.isBlank() || txt.equals("SILENCIO", true) || txt.equals("SILÊNCIO", true)) {
-                            return@withContext AiTextResult(true, "", "Gemini Áudio")
+                            return@withContext AiTextResult(true, "", "Gemini Áudio ($model)")
                         }
-                        return@withContext AiTextResult(true, txt, "Gemini Áudio")
+                        return@withContext AiTextResult(true, txt, "Gemini Áudio ($model)")
                     } else {
                         lastError = formatHttpApiError(resp.code, raw, "Gemini/$model")
+                        if (isInvalidAuthError(resp.code, lastError)) {
+                            return@withContext AiTextResult(false, "", displayName, errorMessage = lastError)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -585,7 +934,8 @@ class GeminiRestProvider(
             }
             val payload = JSONObject().put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts))).toString()
             var lastError = "Falha na visão Gemini."
-            for (model in candidateModels(settings.geminiModel)) {
+            val candidates = (initialCandidates(settings.geminiModel) + LiveModelDiscovery.fetchGeminiModels(client, apiKey)).distinct().take(6)
+            for (model in candidates) {
                 val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${URLEncoder.encode(apiKey, "UTF-8")}"
                 try {
                     val req = Request.Builder().url(url).addHeader("x-goog-api-key", apiKey)
@@ -597,6 +947,9 @@ class GeminiRestProvider(
                             if (text.isNotBlank()) return@withContext AiTextResult(true, text, "Gemini ($model)")
                         } else {
                             lastError = formatHttpApiError(resp.code, raw, "Gemini/$model")
+                            if (isInvalidAuthError(resp.code, lastError)) {
+                                return@withContext AiTextResult(false, "", displayName, errorMessage = lastError)
+                            }
                         }
                     }
                 } catch (e: Exception) {
@@ -611,23 +964,72 @@ class OpenAiCompatibleProvider(
     override val type: AiProviderType,
     override val displayName: String,
     private val endpointUrl: String,
+    private val modelsEndpointUrl: String = "",
     private val keySelector: (RaphaelSettings) -> String,
     private val modelSelector: (RaphaelSettings) -> String,
     private val defaultModel: String,
     private val fallbackModels: List<String> = emptyList(),
     private val extraHeaders: Map<String, String> = emptyMap(),
+    private val preferFreeModels: Boolean = false,
     private val appContext: Context? = null,
     private val client: OkHttpClient = defaultHttpClient()
 ) : AiProvider {
 
     fun isConfigured(settings: RaphaelSettings): Boolean = sanitizeApiKey(keySelector(settings)).isNotEmpty()
 
-    private fun candidateModels(settings: RaphaelSettings): List<String> = buildList {
-        val selected = modelSelector(settings).trim()
-        if (selected.isNotBlank()) add(selected)
-        if (defaultModel.isNotBlank()) add(defaultModel)
-        addAll(fallbackModels)
+    suspend fun discoverModels(settings: RaphaelSettings, forceRefresh: Boolean = false): List<String> {
+        val live = LiveModelDiscovery.fetchOpenAiCompatibleModels(
+            client = client,
+            tag = type.name.lowercase(),
+            modelsEndpointUrl = modelsEndpointUrl,
+            apiKey = keySelector(settings),
+            extraHeaders = extraHeaders,
+            preferFreeModels = preferFreeModels,
+            forceRefresh = forceRefresh
+        )
+        return live.ifEmpty {
+            (listOf(defaultModel) + fallbackModels).filter { it.isNotBlank() && !CurrentModelDefaults.isDeprecatedModel(it) }
+        }.distinct()
+    }
+
+    private fun initialCandidates(settings: RaphaelSettings): List<String> = buildList {
+        val upgraded = CurrentModelDefaults.upgradeIfDeprecated(type, modelSelector(settings))
+        if (upgraded.isNotBlank()) add(upgraded)
+        if (defaultModel.isNotBlank() && !CurrentModelDefaults.isDeprecatedModel(defaultModel)) add(defaultModel)
+        fallbackModels.filterNot { CurrentModelDefaults.isDeprecatedModel(it) }.forEach { add(it) }
     }.distinct()
+
+    private suspend fun executeChatCall(
+        apiKey: String,
+        model: String,
+        messages: JSONArray
+    ): Triple<Boolean, String, Pair<Int, String>> = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("model", model).put("messages", messages).toString()
+        val reqBuilder = Request.Builder()
+            .url(endpointUrl)
+            .addHeader("Authorization", "Bearer $apiKey")
+            .addHeader("Accept", "application/json")
+            .addHeader("User-Agent", "RaphaelAI/2.0")
+            .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        extraHeaders.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
+        try {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                if (resp.isSuccessful) {
+                    val text = parseOpenAiMessage(raw)
+                    if (text.isNotBlank()) {
+                        Triple(true, text, resp.code to "")
+                    } else {
+                        Triple(false, "", resp.code to "Resposta vazia de $displayName/$model.")
+                    }
+                } else {
+                    Triple(false, "", resp.code to formatHttpApiError(resp.code, raw, "$displayName/$model"))
+                }
+            }
+        } catch (e: Exception) {
+            Triple(false, "", 0 to "Erro de rede ($displayName): ${e.localizedMessage ?: "verifique internet"}")
+        }
+    }
 
     override suspend fun generateText(
         systemPrompt: String,
@@ -645,33 +1047,42 @@ class OpenAiCompatibleProvider(
             put(JSONObject().put("role", "user").put("content", userPrompt))
         }
 
+        val tried = linkedSetOf<String>()
         var lastError = "Sem resposta de $displayName."
-        for (model in candidateModels(settings)) {
-            val body = JSONObject().put("model", model).put("messages", messages).toString()
-            val reqBuilder = Request.Builder()
-                .url(endpointUrl)
-                .addHeader("Authorization", "Bearer $apiKey")
-                .addHeader("Accept", "application/json")
-                .addHeader("User-Agent", "RaphaelAI/1.0")
-                .post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            extraHeaders.forEach { (k, v) -> reqBuilder.addHeader(k, v) }
-            try {
-                client.newCall(reqBuilder.build()).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
-                    if (resp.isSuccessful) {
-                        val text = parseOpenAiMessage(raw)
-                        if (text.isNotBlank()) return@withContext AiTextResult(true, text, "$displayName ($model)")
-                        lastError = "Resposta vazia de $displayName/$model."
-                    } else {
-                        lastError = formatHttpApiError(resp.code, raw, "$displayName/$model")
-                    }
-                }
-            } catch (e: Exception) {
-                lastError = "Erro de rede ($displayName): ${e.localizedMessage ?: "verifique internet"}"
+        var needLiveDiscovery = false
+
+        // Phase 1: Try current active model(s)
+        for (model in initialCandidates(settings)) {
+            tried.add(model)
+            val (ok, text, errPair) = executeChatCall(apiKey, model, messages)
+            if (ok) return@withContext AiTextResult(true, text, "$displayName ($model)")
+            val (code, errMsg) = errPair
+            lastError = errMsg
+            if (isInvalidAuthError(code, errMsg)) {
+                return@withContext AiTextResult(false, "", displayName, errorMessage = errMsg)
             }
-            // Stop retrying other models if key itself is definitively unauthorized
-            if (lastError.contains("401") || lastError.contains("invalid_api_key", ignoreCase = true) || lastError.contains("Incorrect API key", ignoreCase = true)) {
-                break
+            if (isModelUnavailableError(code, errMsg)) needLiveDiscovery = true
+        }
+
+        // Phase 2: Query live `/models` from the user's OWN key and retry automatically!
+        if (modelsEndpointUrl.isNotBlank()) {
+            val liveModels = LiveModelDiscovery.fetchOpenAiCompatibleModels(
+                client = client,
+                tag = type.name.lowercase(),
+                modelsEndpointUrl = modelsEndpointUrl,
+                apiKey = apiKey,
+                extraHeaders = extraHeaders,
+                preferFreeModels = preferFreeModels,
+                forceRefresh = needLiveDiscovery
+            ).filterNot { it in tried }.take(5)
+
+            for (model in liveModels) {
+                tried.add(model)
+                val (ok, text, errPair) = executeChatCall(apiKey, model, messages)
+                if (ok) return@withContext AiTextResult(true, text, "$displayName ($model)")
+                val (code, errMsg) = errPair
+                lastError = errMsg
+                if (isInvalidAuthError(code, errMsg)) break
             }
         }
         AiTextResult(false, "", displayName, errorMessage = lastError)

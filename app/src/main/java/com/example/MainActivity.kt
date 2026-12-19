@@ -123,6 +123,8 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
     val keylessStatus by viewModel.keylessStatus.collectAsStateWithLifecycle()
     val isDiagnosingKeys by viewModel.isDiagnosingKeys.collectAsStateWithLifecycle()
     val keyDiagnostics by viewModel.keyDiagnostics.collectAsStateWithLifecycle()
+    val liveModels by viewModel.liveModels.collectAsStateWithLifecycle()
+    val isLoadingModels by viewModel.isLoadingModels.collectAsStateWithLifecycle()
     val geminiDemoNoticeVisible by viewModel.geminiDemoNoticeVisible.collectAsStateWithLifecycle()
 
     val hasMicPermission = ContextCompat.checkSelfPermission(
@@ -335,11 +337,15 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 testStatus = keylessStatus,
                                 isDiagnosing = isDiagnosingKeys,
                                 keyDiagnostics = keyDiagnostics,
+                                liveModels = liveModels,
+                                isLoadingModels = isLoadingModels,
                                 onBack = { navController.popBackStack() },
                                 onSelectProvider = viewModel::updateProvider,
                                 onSaveProviderKey = { type, key ->
                                     viewModel.saveKeyAndSelectProvider(type, key, selectIfNotBlank = true)
                                 },
+                                onSaveProviderModel = viewModel::saveProviderModel,
+                                onRefreshLiveModels = viewModel::refreshLiveModels,
                                 onSaveWebSearchKey = viewModel::saveWebSearchKey,
                                 onTestActiveProvider = viewModel::testActiveProvider,
                                 onDiagnoseAllKeys = viewModel::runKeyDiagnostics,

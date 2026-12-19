@@ -109,70 +109,71 @@ class AIOrchestrator(
         type = AiProviderType.OPENAI,
         displayName = "OpenAI",
         endpointUrl = "https://api.openai.com/v1/chat/completions",
+        modelsEndpointUrl = "https://api.openai.com/v1/models",
         keySelector = { it.openAiApiKey },
         modelSelector = { it.openAiModel },
-        defaultModel = "gpt-4o-mini",
-        fallbackModels = listOf("gpt-4.1-mini", "gpt-3.5-turbo"),
+        defaultModel = CurrentModelDefaults.OPENAI,
+        fallbackModels = CurrentModelDefaults.OPENAI_FALLBACKS,
         client = httpClient
     )
     private val xaiGrokProvider = OpenAiCompatibleProvider(
         type = AiProviderType.XAI_GROK,
         displayName = "xAI Grok",
         endpointUrl = "https://api.x.ai/v1/chat/completions",
+        modelsEndpointUrl = "https://api.x.ai/v1/models",
         keySelector = { it.xaiApiKey },
         modelSelector = { it.xaiModel },
-        defaultModel = "grok-3-mini",
-        fallbackModels = listOf("grok-3-latest", "grok-2-1212", "grok-beta"),
+        defaultModel = CurrentModelDefaults.XAI_GROK,
+        fallbackModels = CurrentModelDefaults.XAI_GROK_FALLBACKS,
         client = httpClient
     )
     private val groqProvider = OpenAiCompatibleProvider(
         type = AiProviderType.GROQ,
         displayName = "Groq",
         endpointUrl = "https://api.groq.com/openai/v1/chat/completions",
+        modelsEndpointUrl = "https://api.groq.com/openai/v1/models",
         keySelector = { it.groqApiKey },
         modelSelector = { it.groqModel },
-        defaultModel = "llama-3.3-70b-versatile",
-        fallbackModels = listOf("llama-3.1-8b-instant", "meta-llama/llama-4-scout-17b-16e-instruct", "gemma2-9b-it"),
+        defaultModel = CurrentModelDefaults.GROQ,
+        fallbackModels = CurrentModelDefaults.GROQ_FALLBACKS,
         client = httpClient
     )
     private val openRouterProvider = OpenAiCompatibleProvider(
         type = AiProviderType.OPENROUTER,
         displayName = "OpenRouter",
         endpointUrl = "https://openrouter.ai/api/v1/chat/completions",
+        modelsEndpointUrl = "https://openrouter.ai/api/v1/models",
         keySelector = { it.openRouterApiKey },
         modelSelector = { it.openRouterModel },
-        defaultModel = "openrouter/free",
-        fallbackModels = listOf(
-            "meta-llama/llama-3.3-70b-instruct:free",
-            "google/gemini-2.0-flash-exp:free",
-            "deepseek/deepseek-chat-v3-0324:free",
-            "mistralai/mistral-small-3.1-24b-instruct:free",
-            "meta-llama/llama-3.2-3b-instruct:free"
-        ),
+        defaultModel = CurrentModelDefaults.OPENROUTER,
+        fallbackModels = CurrentModelDefaults.OPENROUTER_FALLBACKS,
         extraHeaders = mapOf(
             "HTTP-Referer" to "https://github.com/sileniodasilva94-png/O-Louco-",
             "X-Title" to "RAPHAEL AI 1988004"
         ),
+        preferFreeModels = true,
         client = httpClient
     )
     private val mistralProvider = OpenAiCompatibleProvider(
         type = AiProviderType.MISTRAL,
         displayName = "Mistral AI",
         endpointUrl = "https://api.mistral.ai/v1/chat/completions",
+        modelsEndpointUrl = "https://api.mistral.ai/v1/models",
         keySelector = { it.mistralApiKey },
         modelSelector = { it.mistralModel },
-        defaultModel = "mistral-small-latest",
-        fallbackModels = listOf("open-mistral-nemo", "mistral-large-latest"),
+        defaultModel = CurrentModelDefaults.MISTRAL,
+        fallbackModels = CurrentModelDefaults.MISTRAL_FALLBACKS,
         client = httpClient
     )
     private val huggingFaceProvider = OpenAiCompatibleProvider(
         type = AiProviderType.HUGGINGFACE,
         displayName = "Hugging Face",
         endpointUrl = "https://router.huggingface.co/v1/chat/completions",
+        modelsEndpointUrl = "https://router.huggingface.co/v1/models",
         keySelector = { it.huggingFaceApiKey },
         modelSelector = { it.huggingFaceModel },
-        defaultModel = "Qwen/Qwen2.5-72B-Instruct",
-        fallbackModels = listOf("meta-llama/Llama-3.1-8B-Instruct", "Qwen/Qwen2.5-7B-Instruct"),
+        defaultModel = CurrentModelDefaults.HUGGINGFACE,
+        fallbackModels = CurrentModelDefaults.HUGGINGFACE_FALLBACKS,
         appContext = context,
         client = httpClient
     )
@@ -207,6 +208,21 @@ class AIOrchestrator(
         }
     }
 
+    suspend fun discoverModelsFor(
+        providerType: AiProviderType,
+        settings: RaphaelSettings,
+        forceRefresh: Boolean = false
+    ): List<String> = when (providerType) {
+        AiProviderType.GEMINI_REST -> geminiRestProvider.discoverModels(settings, forceRefresh)
+        AiProviderType.OPENAI -> openAiProvider.discoverModels(settings, forceRefresh)
+        AiProviderType.XAI_GROK -> xaiGrokProvider.discoverModels(settings, forceRefresh)
+        AiProviderType.GROQ -> groqProvider.discoverModels(settings, forceRefresh)
+        AiProviderType.OPENROUTER -> openRouterProvider.discoverModels(settings, forceRefresh)
+        AiProviderType.MISTRAL -> mistralProvider.discoverModels(settings, forceRefresh)
+        AiProviderType.HUGGINGFACE -> huggingFaceProvider.discoverModels(settings, forceRefresh)
+        else -> emptyList()
+    }
+
     suspend fun diagnoseAllKeys(settings: RaphaelSettings): Map<String, Pair<Boolean, String>> {
         val results = linkedMapOf<String, Pair<Boolean, String>>()
         val candidates = listOf(
@@ -221,7 +237,13 @@ class AIOrchestrator(
         for ((label, pair) in candidates) {
             val (type, rawKey) = pair
             if (sanitizeApiKey(rawKey).isNotEmpty()) {
-                results[label] = testProviderConnection(type, settings)
+                val (ok, msg) = testProviderConnection(type, settings)
+                val liveCount = if (ok) discoverModelsFor(type, settings, forceRefresh = false).size else 0
+                results[label] = if (ok && liveCount > 0) {
+                    true to "$msg ($liveCount modelos atuais disponíveis)"
+                } else {
+                    ok to msg
+                }
             }
         }
         if (sanitizeApiKey(settings.webSearchApiKey).isNotEmpty()) {
@@ -613,7 +635,7 @@ class AIOrchestrator(
         primary: AiProvider
     ): AiImageResult {
         // Optional Hugging Face token -> FLUX.1-schnell
-        if (settings.huggingFaceApiKey.isNotBlank()) {
+        if (sanitizeApiKey(settings.huggingFaceApiKey).isNotEmpty()) {
             val hf = KeylessAiEngines.generateHuggingFaceImage(appContext, httpClient, settings.huggingFaceApiKey, prompt)
             if (hf.success && hf.imageUrl != null) return hf
         }
@@ -771,7 +793,7 @@ class AIOrchestrator(
             .ifBlank { query.trim() }
 
         val results = mutableListOf<ResearchSource>()
-        if (webSearchApiKey.isNotBlank()) {
+        if (sanitizeApiKey(webSearchApiKey).isNotEmpty()) {
             results.addAll(KeylessAiEngines.searchWebWithKey(httpClient, cleanQuery, webSearchApiKey))
         }
         if (results.isEmpty()) {

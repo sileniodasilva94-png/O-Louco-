@@ -436,8 +436,9 @@ class PollinationsProvider(
                 .url("https://text.pollinations.ai/openai")
                 .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
 
-            if (settings.pollinationsApiKey.isNotBlank()) {
-                requestBuilder.addHeader("Authorization", "Bearer ${settings.pollinationsApiKey.trim()}")
+            val pollKey = sanitizeApiKey(settings.pollinationsApiKey)
+            if (pollKey.isNotEmpty()) {
+                requestBuilder.addHeader("Authorization", "Bearer $pollKey")
             }
 
             client.newCall(requestBuilder.build()).execute().use { response ->
@@ -459,8 +460,9 @@ class PollinationsProvider(
             val model = URLEncoder.encode(settings.pollinationsTextModel.ifBlank { "openai" }, "UTF-8")
             val getUrl = "https://text.pollinations.ai/$encodedPrompt?model=$model&system=$encodedSystem"
             val getReq = Request.Builder().url(getUrl).get().apply {
-                if (settings.pollinationsApiKey.isNotBlank()) {
-                    addHeader("Authorization", "Bearer ${settings.pollinationsApiKey.trim()}")
+                val pollKey = sanitizeApiKey(settings.pollinationsApiKey)
+                if (pollKey.isNotEmpty()) {
+                    addHeader("Authorization", "Bearer $pollKey")
                 }
             }.build()
 
@@ -498,8 +500,9 @@ class PollinationsProvider(
             val url = "https://image.pollinations.ai/prompt/$encoded?model=$model&width=1024&height=1024&nologo=true&seed=$seed"
 
             val req = Request.Builder().url(url).get().apply {
-                if (settings.pollinationsApiKey.isNotBlank()) {
-                    addHeader("Authorization", "Bearer ${settings.pollinationsApiKey.trim()}")
+                val pollKey = sanitizeApiKey(settings.pollinationsApiKey)
+                if (pollKey.isNotEmpty()) {
+                    addHeader("Authorization", "Bearer $pollKey")
                 }
             }.build()
 
@@ -569,8 +572,9 @@ class PollinationsProvider(
             val reqBuilder = Request.Builder()
                 .url("https://text.pollinations.ai/openai")
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-            if (settings.pollinationsApiKey.isNotBlank()) {
-                reqBuilder.addHeader("Authorization", "Bearer ${settings.pollinationsApiKey.trim()}")
+            val pollKey = sanitizeApiKey(settings.pollinationsApiKey)
+            if (pollKey.isNotEmpty()) {
+                reqBuilder.addHeader("Authorization", "Bearer $pollKey")
             }
 
             client.newCall(reqBuilder.build()).execute().use { resp ->
@@ -612,7 +616,7 @@ class ThirdPartyProvider(
         settings: RaphaelSettings
     ): AiTextResult = withContext(Dispatchers.IO) {
         val endpoint = settings.thirdPartyEndpoint.trim()
-        val apiKey = settings.thirdPartyApiKey.trim()
+        val apiKey = sanitizeApiKey(settings.thirdPartyApiKey)
         val model = settings.thirdPartyModel.trim()
         val providerLabel = settings.thirdPartyName.ifBlank { displayName }
 

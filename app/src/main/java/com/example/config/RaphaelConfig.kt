@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.ai.CurrentModelDefaults
+import com.example.ai.sanitizeApiKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -59,19 +61,19 @@ data class RaphaelSettings(
     val imageModelPrimary: String = "flux",
     val keylessVoiceEngine: KeylessVoiceEngine = KeylessVoiceEngine.STREAMELEMENTS_PT_BR,
     val geminiApiKey: String = "",
-    val geminiModel: String = "gemini-2.5-flash",
+    val geminiModel: String = CurrentModelDefaults.GEMINI,
     val openAiApiKey: String = "",
-    val openAiModel: String = "gpt-4o-mini",
+    val openAiModel: String = CurrentModelDefaults.OPENAI,
     val xaiApiKey: String = "",
-    val xaiModel: String = "grok-2-latest",
+    val xaiModel: String = CurrentModelDefaults.XAI_GROK,
     val groqApiKey: String = "",
-    val groqModel: String = "llama-3.3-70b-versatile",
+    val groqModel: String = CurrentModelDefaults.GROQ,
     val openRouterApiKey: String = "",
-    val openRouterModel: String = "meta-llama/llama-3.3-70b-instruct:free",
+    val openRouterModel: String = CurrentModelDefaults.OPENROUTER,
     val mistralApiKey: String = "",
-    val mistralModel: String = "mistral-small-latest",
+    val mistralModel: String = CurrentModelDefaults.MISTRAL,
     val huggingFaceApiKey: String = "",
-    val huggingFaceModel: String = "Qwen/Qwen2.5-72B-Instruct",
+    val huggingFaceModel: String = CurrentModelDefaults.HUGGINGFACE,
     val webSearchApiKey: String = "",
     val pollinationsApiKey: String = "",
     val pollinationsTextModel: String = "openai",
@@ -175,21 +177,21 @@ class RaphaelConfig(private val context: Context) {
             imageModelPrimary = prefs[Keys.IMAGE_MODEL_PRIMARY] ?: "flux",
             keylessVoiceEngine = runCatching { KeylessVoiceEngine.valueOf(voiceEngineName) }
                 .getOrDefault(KeylessVoiceEngine.STREAMELEMENTS_PT_BR),
-            geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: "",
-            geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-2.5-flash",
-            openAiApiKey = prefs[Keys.OPENAI_API_KEY] ?: "",
-            openAiModel = prefs[Keys.OPENAI_MODEL] ?: "gpt-4o-mini",
-            xaiApiKey = prefs[Keys.XAI_API_KEY] ?: "",
-            xaiModel = prefs[Keys.XAI_MODEL] ?: "grok-2-latest",
-            groqApiKey = prefs[Keys.GROQ_API_KEY] ?: "",
-            groqModel = prefs[Keys.GROQ_MODEL] ?: "llama-3.3-70b-versatile",
-            openRouterApiKey = prefs[Keys.OPENROUTER_API_KEY] ?: "",
-            openRouterModel = prefs[Keys.OPENROUTER_MODEL] ?: "meta-llama/llama-3.3-70b-instruct:free",
-            mistralApiKey = prefs[Keys.MISTRAL_API_KEY] ?: "",
-            mistralModel = prefs[Keys.MISTRAL_MODEL] ?: "mistral-small-latest",
-            huggingFaceApiKey = prefs[Keys.HUGGINGFACE_API_KEY] ?: "",
-            huggingFaceModel = prefs[Keys.HUGGINGFACE_MODEL] ?: "Qwen/Qwen2.5-72B-Instruct",
-            webSearchApiKey = prefs[Keys.WEB_SEARCH_API_KEY] ?: "",
+            geminiApiKey = sanitizeApiKey(prefs[Keys.GEMINI_API_KEY] ?: ""),
+            geminiModel = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.GEMINI_REST, prefs[Keys.GEMINI_MODEL] ?: ""),
+            openAiApiKey = sanitizeApiKey(prefs[Keys.OPENAI_API_KEY] ?: ""),
+            openAiModel = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.OPENAI, prefs[Keys.OPENAI_MODEL] ?: ""),
+            xaiApiKey = sanitizeApiKey(prefs[Keys.XAI_API_KEY] ?: ""),
+            xaiModel = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.XAI_GROK, prefs[Keys.XAI_MODEL] ?: ""),
+            groqApiKey = sanitizeApiKey(prefs[Keys.GROQ_API_KEY] ?: ""),
+            groqModel = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.GROQ, prefs[Keys.GROQ_MODEL] ?: ""),
+            openRouterApiKey = sanitizeApiKey(prefs[Keys.OPENROUTER_API_KEY] ?: ""),
+            openRouterModel = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.OPENROUTER, prefs[Keys.OPENROUTER_MODEL] ?: ""),
+            mistralApiKey = sanitizeApiKey(prefs[Keys.MISTRAL_API_KEY] ?: ""),
+            mistralModel = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.MISTRAL, prefs[Keys.MISTRAL_MODEL] ?: ""),
+            huggingFaceApiKey = sanitizeApiKey(prefs[Keys.HUGGINGFACE_API_KEY] ?: ""),
+            huggingFaceModel = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.HUGGINGFACE, prefs[Keys.HUGGINGFACE_MODEL] ?: ""),
+            webSearchApiKey = sanitizeApiKey(prefs[Keys.WEB_SEARCH_API_KEY] ?: ""),
             pollinationsApiKey = prefs[Keys.POLLINATIONS_KEY] ?: "",
             pollinationsTextModel = prefs[Keys.POLLINATIONS_TEXT_MODEL] ?: "openai",
             pollinationsImageModel = prefs[Keys.POLLINATIONS_IMAGE_MODEL] ?: "flux",
@@ -238,31 +240,31 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.RESEARCH_MODEL_PRIMARY] = updated.researchModelPrimary.trim().ifBlank { "openai" }
             prefs[Keys.IMAGE_MODEL_PRIMARY] = updated.imageModelPrimary.trim().ifBlank { "flux" }
             prefs[Keys.KEYLESS_VOICE_ENGINE] = updated.keylessVoiceEngine.name
-            prefs[Keys.GEMINI_API_KEY] = updated.geminiApiKey.trim()
-            prefs[Keys.GEMINI_MODEL] = updated.geminiModel.trim().ifBlank { "gemini-2.5-flash" }
-            prefs[Keys.OPENAI_API_KEY] = updated.openAiApiKey.trim()
-            prefs[Keys.OPENAI_MODEL] = updated.openAiModel.trim().ifBlank { "gpt-4o-mini" }
-            prefs[Keys.XAI_API_KEY] = updated.xaiApiKey.trim()
-            prefs[Keys.XAI_MODEL] = updated.xaiModel.trim().ifBlank { "grok-2-latest" }
-            prefs[Keys.GROQ_API_KEY] = updated.groqApiKey.trim()
-            prefs[Keys.GROQ_MODEL] = updated.groqModel.trim().ifBlank { "llama-3.3-70b-versatile" }
-            prefs[Keys.OPENROUTER_API_KEY] = updated.openRouterApiKey.trim()
-            prefs[Keys.OPENROUTER_MODEL] = updated.openRouterModel.trim().ifBlank { "meta-llama/llama-3.3-70b-instruct:free" }
-            prefs[Keys.MISTRAL_API_KEY] = updated.mistralApiKey.trim()
-            prefs[Keys.MISTRAL_MODEL] = updated.mistralModel.trim().ifBlank { "mistral-small-latest" }
-            prefs[Keys.HUGGINGFACE_API_KEY] = updated.huggingFaceApiKey.trim()
-            prefs[Keys.HUGGINGFACE_MODEL] = updated.huggingFaceModel.trim().ifBlank { "Qwen/Qwen2.5-72B-Instruct" }
-            prefs[Keys.WEB_SEARCH_API_KEY] = updated.webSearchApiKey.trim()
-            prefs[Keys.POLLINATIONS_KEY] = updated.pollinationsApiKey.trim()
+            prefs[Keys.GEMINI_API_KEY] = sanitizeApiKey(updated.geminiApiKey)
+            prefs[Keys.GEMINI_MODEL] = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.GEMINI_REST, updated.geminiModel)
+            prefs[Keys.OPENAI_API_KEY] = sanitizeApiKey(updated.openAiApiKey)
+            prefs[Keys.OPENAI_MODEL] = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.OPENAI, updated.openAiModel)
+            prefs[Keys.XAI_API_KEY] = sanitizeApiKey(updated.xaiApiKey)
+            prefs[Keys.XAI_MODEL] = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.XAI_GROK, updated.xaiModel)
+            prefs[Keys.GROQ_API_KEY] = sanitizeApiKey(updated.groqApiKey)
+            prefs[Keys.GROQ_MODEL] = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.GROQ, updated.groqModel)
+            prefs[Keys.OPENROUTER_API_KEY] = sanitizeApiKey(updated.openRouterApiKey)
+            prefs[Keys.OPENROUTER_MODEL] = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.OPENROUTER, updated.openRouterModel)
+            prefs[Keys.MISTRAL_API_KEY] = sanitizeApiKey(updated.mistralApiKey)
+            prefs[Keys.MISTRAL_MODEL] = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.MISTRAL, updated.mistralModel)
+            prefs[Keys.HUGGINGFACE_API_KEY] = sanitizeApiKey(updated.huggingFaceApiKey)
+            prefs[Keys.HUGGINGFACE_MODEL] = CurrentModelDefaults.upgradeIfDeprecated(AiProviderType.HUGGINGFACE, updated.huggingFaceModel)
+            prefs[Keys.WEB_SEARCH_API_KEY] = sanitizeApiKey(updated.webSearchApiKey)
+            prefs[Keys.POLLINATIONS_KEY] = sanitizeApiKey(updated.pollinationsApiKey)
             prefs[Keys.POLLINATIONS_TEXT_MODEL] = updated.pollinationsTextModel.trim().ifBlank { "openai" }
             prefs[Keys.POLLINATIONS_IMAGE_MODEL] = updated.pollinationsImageModel.trim().ifBlank { "flux" }
             prefs[Keys.THIRD_PARTY_NAME] = updated.thirdPartyName.trim()
             prefs[Keys.THIRD_PARTY_ENDPOINT] = updated.thirdPartyEndpoint.trim()
-            prefs[Keys.THIRD_PARTY_KEY] = updated.thirdPartyApiKey.trim()
+            prefs[Keys.THIRD_PARTY_KEY] = sanitizeApiKey(updated.thirdPartyApiKey)
             prefs[Keys.THIRD_PARTY_MODEL] = updated.thirdPartyModel.trim()
             prefs[Keys.OLLAMA_BASE_URL] = updated.ollamaBaseUrl.trim()
             prefs[Keys.OLLAMA_MODEL] = updated.ollamaModel.trim().ifBlank { "llama3.2" }
-            prefs[Keys.ELEVENLABS_API_KEY] = updated.elevenLabsApiKey.trim()
+            prefs[Keys.ELEVENLABS_API_KEY] = sanitizeApiKey(updated.elevenLabsApiKey)
             prefs[Keys.ELEVENLABS_VOICE_ID] = updated.elevenLabsVoiceId.trim().ifBlank { "pNInz6obpgDQGcFmaJgB" }
             prefs[Keys.NEURAL_TTS_ENABLED] = updated.neuralTtsEnabled
             prefs[Keys.TTS_API_ENDPOINT] = updated.ttsApiEndpoint.trim()

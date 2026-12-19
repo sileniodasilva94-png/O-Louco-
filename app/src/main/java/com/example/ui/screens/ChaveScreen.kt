@@ -88,28 +88,28 @@ private val ChaveProviderOptions = listOf(
         type = AiProviderType.OPENAI,
         chipLabel = "OpenAI",
         keyPageUrl = "https://platform.openai.com/api-keys",
-        description = "Usa modelos GPT-4o / GPT-4o-mini diretamente com a sua chave da OpenAI.",
+        description = "Usa modelos GPT-6 atuais (ex: gpt-6-luna / gpt-6.1-terra) com deteção automática pela sua chave.",
         placeholderHint = "sk-..."
     ),
     ChaveProviderOption(
         type = AiProviderType.XAI_GROK,
         chipLabel = "xAI Grok",
         keyPageUrl = "https://console.x.ai",
-        description = "Usa os modelos Grok da xAI com respostas rápidas e contexto atualizado.",
+        description = "Usa os modelos Grok 4 atuais (grok-4.3 / 4.5 / 4.7) com deteção automática pela sua chave.",
         placeholderHint = "xai-..."
     ),
     ChaveProviderOption(
         type = AiProviderType.OPENROUTER,
         chipLabel = "OpenRouter",
         keyPageUrl = "https://openrouter.ai/keys",
-        description = "Acesso a dezenas de modelos (incluindo opções :free) com uma única chave.",
+        description = "Usa openrouter/free e modelos :free atuais descobertos automaticamente na sua conta.",
         placeholderHint = "sk-or-v1-..."
     ),
     ChaveProviderOption(
         type = AiProviderType.GROQ,
         chipLabel = "Groq",
         keyPageUrl = "https://console.groq.com/keys",
-        description = "Plano grátis com velocidade absurda em Llama 3.3 e Mixtral.",
+        description = "Plano grátis ultrarrápido com modelos ativos (openai/gpt-oss-120b e lista ao vivo).",
         placeholderHint = "gsk_..."
     ),
     ChaveProviderOption(
@@ -129,9 +129,13 @@ fun ChaveScreen(
     testStatus: Pair<Boolean, String>?,
     isDiagnosing: Boolean = false,
     keyDiagnostics: Map<String, Pair<Boolean, String>> = emptyMap(),
+    liveModels: Map<AiProviderType, List<String>> = emptyMap(),
+    isLoadingModels: Boolean = false,
     onBack: () -> Unit,
     onSelectProvider: (AiProviderType) -> Unit,
     onSaveProviderKey: (AiProviderType, String) -> Unit,
+    onSaveProviderModel: (AiProviderType, String) -> Unit = { _, _ -> },
+    onRefreshLiveModels: (AiProviderType) -> Unit = {},
     onSaveWebSearchKey: (String) -> Unit,
     onTestActiveProvider: () -> Unit,
     onDiagnoseAllKeys: () -> Unit = {},
@@ -195,6 +199,20 @@ fun ChaveScreen(
                 color = Color.White,
                 modifier = Modifier.align(Alignment.Center)
             )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = KeyPillBlue.copy(alpha = 0.2f),
+                border = BorderStroke(1.dp, KeyPillBlue.copy(alpha = 0.55f)),
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                Text(
+                    text = "v2.0",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF93C5FD),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -292,6 +310,88 @@ fun ChaveScreen(
                 testTag = "chave_selected_provider_pill",
                 onClick = { editingProvider = selectedOption.type }
             )
+        }
+
+        // Active current model row + live /models discovery picker
+        if (selectedOption.type != AiProviderType.POLLINATIONS) {
+            val activeModel = when (selectedOption.type) {
+                AiProviderType.GEMINI_REST -> settings.geminiModel
+                AiProviderType.OPENAI -> settings.openAiModel
+                AiProviderType.XAI_GROK -> settings.xaiModel
+                AiProviderType.OPENROUTER -> settings.openRouterModel
+                AiProviderType.GROQ -> settings.groqModel
+                AiProviderType.MISTRAL -> settings.mistralModel
+                AiProviderType.HUGGINGFACE -> settings.huggingFaceModel
+                else -> ""
+            }
+            val discovered = liveModels[selectedOption.type].orEmpty()
+            val hasSelectedKey = keyFor(selectedOption.type).isNotBlank()
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF14171D),
+                border = BorderStroke(1.dp, Color(0xFF282E3A)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Modelo atual (${selectedOption.chipLabel})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF9AA3B2)
+                            )
+                            Text(
+                                text = activeModel.ifBlank { "Automático" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (hasSelectedKey) {
+                            TextButton(
+                                onClick = { onRefreshLiveModels(selectedOption.type) },
+                                enabled = !isLoadingModels,
+                                modifier = Modifier.testTag("chave_refresh_models_btn")
+                            ) {
+                                Text(if (isLoadingModels) "A buscar..." else "Buscar atuais")
+                            }
+                        }
+                    }
+                    if (discovered.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            discovered.take(12).forEach { modelId ->
+                                val selectedModel = activeModel == modelId
+                                Surface(
+                                    onClick = { onSaveProviderModel(selectedOption.type, modelId) },
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selectedModel) KeyPillBlue else Color(0xFF1C212B),
+                                    border = BorderStroke(1.dp, if (selectedModel) KeyPillBlue else Color(0xFF2E3545))
+                                ) {
+                                    Text(
+                                        text = modelId.substringAfterLast("/"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
