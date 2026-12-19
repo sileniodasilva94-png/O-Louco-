@@ -5,10 +5,12 @@ import com.example.config.RaphaelConfig
 import com.example.config.RaphaelSettings
 import com.example.core.DeviceController
 import com.example.core.MapsNavigator
+import com.example.core.NotificationReader
 import com.example.core.PendingSensitiveAction
 import com.example.core.SecretaryManager
 import com.example.core.SensitiveActionType
 import com.example.data.MemoryRepository
+import com.example.system.RaphaelToolbox
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,7 +23,8 @@ class RaphaelAI(
     private val orchestrator: AIOrchestrator,
     private val deviceController: DeviceController,
     private val secretaryManager: SecretaryManager,
-    private val mapsNavigator: MapsNavigator
+    private val mapsNavigator: MapsNavigator,
+    private val notificationReader: NotificationReader? = null
 ) {
     private val _missionSteps = MutableStateFlow<List<MissionStep>>(emptyList())
     val missionSteps: StateFlow<List<MissionStep>> = _missionSteps.asStateFlow()
@@ -40,6 +43,8 @@ class RaphaelAI(
         val settings = config.currentSettings()
         return orchestrator.transcribeVoiceWav(wavBytes, settings)
     }
+
+    fun isGeminiReady(): Boolean = orchestrator.isGeminiReady()
 
     suspend fun handleUserCommand(
         rawText: String,
@@ -61,6 +66,19 @@ class RaphaelAI(
             agentTag = "UTILIZADOR",
             providerTag = "VOZ/TEXTO"
         )
+
+        // Automatically learn preferences/facts from user conversation
+        RaphaelToolbox.extractLearnableFact(trimmed)?.let { (cat, encoded) ->
+            val parts = encoded.split("|", limit = 2)
+            val title = parts.getOrNull(0).orEmpty()
+            val content = parts.getOrNull(1).orEmpty()
+            if (title.isNotBlank() && content.isNotBlank()) {
+                val existing = memoryRepository.getMemoriesSnapshot()
+                if (existing.none { it.content.equals(content, ignoreCase = true) }) {
+                    memoryRepository.saveMemory(cat, title, content, importance = 4)
+                }
+            }
+        }
 
         // 1. Try deterministic offline/Android commands first unless user explicitly forced an AI agent
         if (forcedAgent == null) {
@@ -98,7 +116,7 @@ class RaphaelAI(
             }
         }
 
-        // 2. Delegate to Central AI Orchestrator (online agents / mission planner)
+        // 2. Delegate to Central AI Orchestrator (Gemini + automatic Pollinations fallback)
         _missionSteps.value = emptyList()
         val rawOutput = orchestrator.processTextOrMission(
             userInput = trimmed,
@@ -132,17 +150,17 @@ class RaphaelAI(
 
         val actionFeedbacks = mutableListOf<String>()
         for (match in matches) {
-            val parts = match.groupValues[1].split(":", limit = 4)
-            val cmd = parts.firstOrNull()?.trim()?.uppercase().orEmpty()
-            val arg1 = parts.getOrNull(1)?.trim().orEmpty()
-            val arg2 = parts.getOrNull(2)?.trim().orEmpty()
+            val rawPayload = match.groupValues[1].trim()
+            val cmd = rawPayload.substringBefore(":").trim().uppercase()
+            val rest = rawPayload.substringAfter(":", "").trim()
+            val parts = rest.split(":", limit = 3)
+            val arg1 = parts.getOrNull(0)?.trim().orEmpty()
+            val arg2 = parts.getOrNull(1)?.trim().orEmpty()
 
             when (cmd) {
                 "ABRIR_APP" -> if (arg1.isNotBlank()) {
                     val res = deviceController.openAppByNameOrPackage(arg1)
-                    if (!res.success || res.message.contains("ecrã está bloqueado") || res.message.contains("restringiu")) {
-                        actionFeedbacks.add(res.message)
-                    }
+                    actionFeedbacks.add(res.message)
                 }
                 "DEFINICOES" -> {
                     val res = deviceController.openSystemSettings(arg1.ifBlank { "main" })
@@ -150,52 +168,76 @@ class RaphaelAI(
                 }
                 "CAMARA" -> deviceController.openCamera()
                 "GALERIA" -> deviceController.openGallery()
-                "NAVEGADOR" -> deviceController.openBrowser(arg1.ifBlank { null })
-                "YOUTUBE" -> deviceController.openYouTube(arg1.ifBlank { null })
+                "NAVEGADOR" -> deviceController.openBrowser(RaphaelToolbox.normalizeUrl(rest))
+                "SITE" -> deviceController.openBrowser(RaphaelToolbox.normalizeUrl(rest))
+                "YOUTUBE" -> deviceController.openYouTube(rest.ifBlank { null })
+                "CAST" -> actionFeedbacks.add(deviceController.openCastSettings().message)
+                "LANTERNA" -> {
+                    val on = arg1.equals("on", true) || arg1.equals("ligar", true)
+                    actionFeedbacks.add(deviceController.toggleFlashlight(on).message)
+                }
+                "VOLUME" -> when {
+                    arg1.equals("subir", true) -> actionFeedbacks.add(deviceController.adjustMediaVolume(1).message)
+                    arg1.equals("descer", true) -> actionFeedbacks.add(deviceController.adjustMediaVolume(-1).message)
+                    arg1.equals("silencio", true) -> actionFeedbacks.add(deviceController.setMediaMuted(true).message)
+                }
+                "MEMORIZAR" -> {
+                    val memParts = rest.split("|", limit = 2)
+                    val title = memParts.getOrNull(0)?.trim().orEmpty()
+                    val content = memParts.getOrNull(1)?.trim().orEmpty()
+                    if (title.isNotBlank() && content.isNotBlank()) {
+                        memoryRepository.saveMemory("FATO", title, content, importance = 4)
+                        actionFeedbacks.add("Guardado na memória: $title.")
+                    }
+                }
                 "ALARME_HORA" -> {
                     val timeParts = arg1.split("h", ":")
                     val hour = timeParts.getOrNull(0)?.toIntOrNull()
                     val minute = timeParts.getOrNull(1)?.toIntOrNull() ?: 0
                     if (hour != null) {
-                        val res = deviceController.setSystemAlarm(hour, minute, arg2.ifBlank { "Alarme Raphael" })
-                        actionFeedbacks.add(res.message)
+                        actionFeedbacks.add(deviceController.setSystemAlarm(hour, minute, arg2.ifBlank { "Alarme Raphael" }).message)
                     }
                 }
-                "ALARME_MIN" -> {
-                    val min = arg1.toIntOrNull() ?: 10
-                    val title = arg2.ifBlank { "Lembrete Raphael" }
+                "ALARME_MIN", "AGENDA" -> {
+                    val min = arg1.toIntOrNull() ?: 15
+                    val title = arg2.ifBlank { if (cmd == "AGENDA") "Compromisso Raphael" else "Alarme Raphael" }
                     val trigger = System.currentTimeMillis() + min * 60_000L
-                    secretaryManager.createAgendaEvent(title, "Criado por comando IA", "", trigger, notify5MinBefore = min > 5, isAlarm = true)
-                    actionFeedbacks.add("Alarme \"$title\" agendado para daqui a $min min.")
+                    secretaryManager.createAgendaEvent(
+                        title = title,
+                        description = "Agendado por instrução IA",
+                        location = "",
+                        triggerAtMillis = trigger,
+                        notify5MinBefore = min > 5 && cmd == "AGENDA",
+                        isAlarm = cmd == "ALARME_MIN"
+                    )
+                    actionFeedbacks.add("Agendado \"$title\" para daqui a $min min.")
                 }
                 "TIMER_SEG" -> {
                     val sec = arg1.toIntOrNull() ?: 60
-                    val res = deviceController.setSystemTimer(sec, arg2.ifBlank { "Temporizador Raphael" })
-                    actionFeedbacks.add(res.message)
+                    actionFeedbacks.add(deviceController.setSystemTimer(sec, arg2.ifBlank { "Temporizador Raphael" }).message)
                 }
-                "TAREFA" -> if (arg1.isNotBlank()) {
-                    secretaryManager.createTask(title = arg1)
-                    actionFeedbacks.add("Tarefa \"$arg1\" adicionada.")
+                "TAREFA" -> if (rest.isNotBlank()) {
+                    secretaryManager.createTask(title = rest)
+                    actionFeedbacks.add("Tarefa \"$rest\" adicionada.")
                 }
-                "NAVEGAR" -> if (arg1.isNotBlank()) {
-                    val res = mapsNavigator.navigateTo(arg1)
-                    actionFeedbacks.add(res.message)
+                "NAVEGAR" -> if (rest.isNotBlank()) {
+                    actionFeedbacks.add(mapsNavigator.navigateTo(rest).message)
                 }
-                "LIGAR" -> if (arg1.isNotBlank()) {
+                "LIGAR" -> if (rest.isNotBlank()) {
                     if (settings.confirmSensitiveActions) {
                         _pendingAction.value = PendingSensitiveAction(
                             id = UUID.randomUUID().toString(),
                             title = "Confirmar Chamada",
-                            description = "Preparar chamada para: $arg1",
+                            description = "Preparar chamada para: $rest",
                             actionType = SensitiveActionType.DIAL_CALL,
-                            target = arg1
+                            target = rest
                         )
                     } else {
-                        deviceController.openPhoneDialer(arg1)
+                        deviceController.openPhoneDialer(rest)
                     }
                 }
-                "SMS" -> if (arg1.isNotBlank()) {
-                    val smsParts = match.groupValues[1].substringAfter("SMS:").split("|", limit = 2)
+                "SMS" -> if (rest.isNotBlank()) {
+                    val smsParts = rest.split("|", limit = 2)
                     val target = smsParts.getOrNull(0)?.trim().orEmpty()
                     val body = smsParts.getOrNull(1)?.trim().orEmpty()
                     if (target.isNotBlank()) {
@@ -211,6 +253,41 @@ class RaphaelAI(
                         } else {
                             deviceController.prepareSms(target, body)
                         }
+                    }
+                }
+                "WHATSAPP" -> if (rest.isNotBlank()) {
+                    val waParts = rest.split("|", limit = 2)
+                    val target = waParts.getOrNull(0)?.trim().orEmpty()
+                    val body = waParts.getOrNull(1)?.trim().orEmpty()
+                    if (settings.confirmSensitiveActions) {
+                        _pendingAction.value = PendingSensitiveAction(
+                            id = UUID.randomUUID().toString(),
+                            title = "Confirmar Mensagem WhatsApp",
+                            description = "Destino: $target\nTexto: $body",
+                            actionType = SensitiveActionType.OPEN_WHATSAPP,
+                            target = target,
+                            payload = body
+                        )
+                    } else {
+                        deviceController.openWhatsAppChat(target, body)
+                    }
+                }
+                "EMAIL" -> if (rest.isNotBlank()) {
+                    val mailParts = rest.split("|", limit = 3)
+                    val to = mailParts.getOrNull(0)?.trim().orEmpty()
+                    val subject = mailParts.getOrNull(1)?.trim().orEmpty()
+                    val body = mailParts.getOrNull(2)?.trim().orEmpty()
+                    if (settings.confirmSensitiveActions) {
+                        _pendingAction.value = PendingSensitiveAction(
+                            id = UUID.randomUUID().toString(),
+                            title = "Confirmar E-mail",
+                            description = "Para: $to\nAssunto: $subject\n\n$body",
+                            actionType = SensitiveActionType.SEND_EMAIL,
+                            target = to,
+                            payload = "$subject|||$body"
+                        )
+                    } else {
+                        deviceController.composeEmail(to, subject, body)
                     }
                 }
             }
@@ -259,6 +336,15 @@ class RaphaelAI(
             val res = when (action.actionType) {
                 SensitiveActionType.DIAL_CALL -> deviceController.openPhoneDialer(action.target)
                 SensitiveActionType.PREPARE_SMS -> deviceController.prepareSms(action.target, action.payload)
+                SensitiveActionType.OPEN_WHATSAPP -> deviceController.openWhatsAppChat(action.target, action.payload)
+                SensitiveActionType.SEND_EMAIL -> {
+                    val split = action.payload.split("|||", limit = 2)
+                    deviceController.composeEmail(action.target, split.getOrNull(0).orEmpty(), split.getOrNull(1).orEmpty())
+                }
+                SensitiveActionType.REPLY_NOTIFICATION -> {
+                    notificationReader?.replyToNotification(action.target, action.payload)
+                        ?: deviceController.openAppByNameOrPackage("whatsapp")
+                }
             }
             res.message
         }

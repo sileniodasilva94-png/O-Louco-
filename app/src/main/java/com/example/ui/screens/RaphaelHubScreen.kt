@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,14 +33,19 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RadioButtonChecked
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.AlertDialog
@@ -52,7 +61,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,11 +70,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +87,7 @@ import com.example.ai.MissionStep
 import com.example.config.RaphaelSettings
 import com.example.core.PendingSensitiveAction
 import com.example.data.ChatMessageEntity
+import com.example.system.RaphaelToolbox
 import com.example.ui.components.HologramView
 import com.example.ui.theme.AbyssalVoid
 import com.example.ui.theme.DeepSpaceSurface
@@ -101,7 +113,10 @@ fun RaphaelHubScreen(
     onTapHologram: () -> Unit,
     onToggleContinuous: (Boolean) -> Unit,
     onSendCommand: (String) -> Unit,
-    onAnalyzePhoto: (android.net.Uri, String) -> Unit,
+    onVoiceIntentResult: (String) -> Unit,
+    onSpeakText: (String) -> Unit,
+    onExportPdf: (String, String) -> Unit,
+    onAnalyzePhoto: (Uri, String) -> Unit,
     onResolveSensitiveAction: (Boolean) -> Unit,
     onClearVisualChat: () -> Unit,
     onDismissDemoNotice: () -> Unit,
@@ -109,6 +124,7 @@ fun RaphaelHubScreen(
     onOpenAppPermissions: () -> Unit,
     onDismissInstallSetup: () -> Unit
 ) {
+    val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
     var pendingPhotoQuestion by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -119,6 +135,19 @@ fun RaphaelHubScreen(
         if (uri != null) {
             onAnalyzePhoto(uri, pendingPhotoQuestion.ifBlank { inputText.ifBlank { "Analisa esta imagem em detalhe." } })
             pendingPhotoQuestion = ""
+        }
+    }
+
+    // Reliable system speech dialog backup (works on restricted 32-bit ROMs online/offline)
+    val voiceIntentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            val spoken = matches?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotBlank()) {
+                onVoiceIntentResult(spoken)
+            }
         }
     }
 
@@ -138,24 +167,24 @@ fun RaphaelHubScreen(
             )
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Minimalist HUD Header
+            // Top Minimalist HUD Header (fixed truncation on narrow 32-bit phones)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "RAPHAEL AI 1988004",
-                        style = MaterialTheme.typography.headlineMedium,
+                        text = "RAPHAEL AI",
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${settings.userTitle} • ${settings.activeProvider.displayName}",
+                        text = "1988004 • ${settings.userTitle}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -164,7 +193,6 @@ fun RaphaelHubScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Continuous Mic Indicator Toggle
                     Surface(
                         onClick = {
                             if (!hasMicPermission) {
@@ -186,7 +214,7 @@ fun RaphaelHubScreen(
                         modifier = Modifier.testTag("continuous_mic_chip")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
@@ -195,7 +223,7 @@ fun RaphaelHubScreen(
                                 tint = if (voiceState.isMicrophoneActive) HoloEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Text(
                                 text = if (voiceState.isMicrophoneActive) "MIC ON" else "MIC OFF",
                                 style = MaterialTheme.typography.labelSmall,
@@ -217,14 +245,14 @@ fun RaphaelHubScreen(
                 }
             }
 
-            // Dismissible In-App Installation & Phone Activation Setup Card (disappears when dismissed/installed)
+            // Dismissible In-App Installation & Phone Activation Setup Card
             AnimatedVisibility(visible = !settings.hideInstallSetupBanner) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
                         .testTag("install_setup_banner")
                 ) {
                     Column(
@@ -232,12 +260,12 @@ fun RaphaelHubScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "INSTALAÇÃO & ATIVAÇÃO NO TELEMÓVEL",
+                            text = "ATIVAÇÃO NO TELEMÓVEL",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Para instalar no telemóvel, gere o APK pelo menu do AI Studio (em \"Site para computador\"). Depois de instalado, ative as permissões abaixo e oculte este painel.",
+                            text = "Ative as permissões abaixo para voz contínua (diga \"Rapha\" ou \"Raphael\"), notificações e execução com ecrã bloqueado.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -257,7 +285,7 @@ fun RaphaelHubScreen(
                                 onClick = onOpenBatterySettings,
                                 modifier = Modifier.weight(1f).testTag("setup_battery_button")
                             ) {
-                                Text("Ecrã Bloqueado", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("Bateria", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = onOpenAppPermissions,
@@ -270,13 +298,12 @@ fun RaphaelHubScreen(
                             onClick = onDismissInstallSetup,
                             modifier = Modifier.fillMaxWidth().testTag("dismiss_install_setup_button")
                         ) {
-                            Text("Já instalei • Ocultar esta configuração")
+                            Text("Ocultar esta configuração")
                         }
                     }
                 }
             }
 
-            // Optional Firebase/Gemini Demo Notice
             AnimatedVisibility(visible = geminiDemoNoticeVisible) {
                 Surface(
                     color = HoloAmber.copy(alpha = 0.14f),
@@ -284,7 +311,7 @@ fun RaphaelHubScreen(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -307,14 +334,18 @@ fun RaphaelHubScreen(
                 }
             }
 
-            // Central Holographic Core (adaptive height using BoxWithConstraints)
+            // Central Holographic Core (adaptive compact size for 32-bit screens)
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val coreHeight = if (maxWidth > 520.dp) 220.dp else 190.dp
+                val coreHeight = when {
+                    maxWidth > 520.dp -> 200.dp
+                    maxWidth > 380.dp -> 168.dp
+                    else -> 146.dp
+                }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
                         modifier = Modifier
@@ -330,7 +361,6 @@ fun RaphaelHubScreen(
                         )
                     }
 
-                    // Live Phase + Partial Transcript HUD
                     val phaseLabel = when {
                         isBusy -> "A PROCESSAR"
                         voiceState.phase == HologramPhase.LISTENING -> "A ESCUTAR"
@@ -362,11 +392,11 @@ fun RaphaelHubScreen(
                     }
                     Text(
                         text = voiceState.partialTranscript.ifBlank { voiceState.statusExplanation },
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -378,15 +408,15 @@ fun RaphaelHubScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Column(modifier = Modifier.padding(10.dp)) {
                         Text(
-                            text = "EXECUÇÃO AUTÓNOMA DE MISSÃO",
+                            text = "EXECUÇÃO AUTÓNOMA",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         missionSteps.forEach { step ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -408,7 +438,7 @@ fun RaphaelHubScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "${step.number}. ${step.agent.title}: ${step.description}",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -417,22 +447,28 @@ fun RaphaelHubScreen(
                 }
             }
 
-            // Modern Holographic Chat Stream
+            // Chat Stream (clipToBounds prevents bubbles from overlapping status label!)
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
                     .testTag("chat_message_list"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(messages, key = { it.id }) { msg ->
-                    HoloChatBubble(message = msg)
+                    HoloChatBubble(
+                        message = msg,
+                        onSpeak = { onSpeakText(msg.content) },
+                        onShare = { RaphaelToolbox.shareText(context, "RAPHAEL AI • ${msg.agentTag}", msg.content) },
+                        onExportPdf = { onExportPdf(msg.agentTag.ifBlank { "Resposta Raphael" }, msg.content) }
+                    )
                 }
             }
 
-            // Voice-First + Secondary Text Bar
+            // Voice-First + Reliable Backup Voice Dialog + Text Input Bar
             Surface(
                 color = DeepSpaceSurface.copy(alpha = 0.96f),
                 border = BorderStroke(1.dp, HoloPanelBorder),
@@ -441,10 +477,9 @@ fun RaphaelHubScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Primary Mic / Interrupt Control
                     Surface(
                         onClick = onTapHologram,
                         shape = CircleShape,
@@ -486,7 +521,25 @@ fun RaphaelHubScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(6.dp))
+                    // Reliable system voice intent backup button
+                    IconButton(
+                        onClick = {
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, settings.languageTag)
+                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Raphael (ex.: abrir WhatsApp, conta uma piada)...")
+                            }
+                            runCatching { voiceIntentLauncher.launch(intent) }
+                                .onFailure { onTapHologram() }
+                        },
+                        modifier = Modifier.testTag("voice_intent_backup_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.RecordVoiceOver,
+                            contentDescription = "Ditado de voz do sistema (online/offline)",
+                            tint = HoloEmerald
+                        )
+                    }
 
                     IconButton(
                         onClick = {
@@ -507,7 +560,7 @@ fun RaphaelHubScreen(
                         onValueChange = { inputText = it },
                         placeholder = {
                             Text(
-                                text = "Instrução por texto ou toque no núcleo...",
+                                text = "Escreva ou fale...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -535,8 +588,6 @@ fun RaphaelHubScreen(
                             .testTag("command_text_input")
                     )
 
-                    Spacer(modifier = Modifier.width(6.dp))
-
                     IconButton(
                         onClick = {
                             if (inputText.isNotBlank()) {
@@ -562,7 +613,6 @@ fun RaphaelHubScreen(
         }
     }
 
-    // Confirmation Dialog for Sensitive Actions (Calls, SMS)
     if (pendingAction != null) {
         AlertDialog(
             onDismissRequest = { onResolveSensitiveAction(false) },
@@ -601,12 +651,18 @@ fun RaphaelHubScreen(
 }
 
 @Composable
-private fun HoloChatBubble(message: ChatMessageEntity) {
+private fun HoloChatBubble(
+    message: ChatMessageEntity,
+    onSpeak: () -> Unit,
+    onShare: () -> Unit,
+    onExportPdf: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
     val isUser = message.role == "USER"
     val bubbleColor = if (isUser) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
     } else {
-        ElevatedHoloSurface.copy(alpha = 0.92f)
+        ElevatedHoloSurface.copy(alpha = 0.94f)
     }
     val borderColor = if (isUser) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
@@ -627,7 +683,7 @@ private fun HoloChatBubble(message: ChatMessageEntity) {
                 bottomStart = if (isUser) 18.dp else 4.dp,
                 bottomEnd = if (isUser) 4.dp else 18.dp
             ),
-            modifier = Modifier.fillMaxWidth(0.90f)
+            modifier = Modifier.fillMaxWidth(0.92f)
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Row(
@@ -638,12 +694,17 @@ private fun HoloChatBubble(message: ChatMessageEntity) {
                     Text(
                         text = if (isUser) "VOCÊ" else "RAPHAEL • ${message.agentTag}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                        color = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = message.providerTag,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
 
@@ -651,7 +712,7 @@ private fun HoloChatBubble(message: ChatMessageEntity) {
 
                 Text(
                     text = message.content,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
@@ -663,13 +724,13 @@ private fun HoloChatBubble(message: ChatMessageEntity) {
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 180.dp, max = 260.dp)
+                            .heightIn(min = 160.dp, max = 250.dp)
                             .clip(RoundedCornerShape(14.dp)),
                         loading = {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(180.dp)
+                                    .height(160.dp)
                                     .background(DeepSpaceSurface),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -679,11 +740,54 @@ private fun HoloChatBubble(message: ChatMessageEntity) {
                         error = {
                             Text(
                                 text = "Não foi possível carregar a pré-visualização da imagem.",
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = HoloAmber
                             )
                         }
                     )
+                }
+
+                if (!isUser) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        IconButton(onClick = onSpeak) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = "Ouvir resposta",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(onClick = { clipboard.setText(AnnotatedString(message.content)) }) {
+                            Icon(
+                                imageVector = Icons.Default.ContentCopy,
+                                contentDescription = "Copiar resposta",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(onClick = onShare) {
+                            Icon(
+                                imageVector = Icons.Default.Share,
+                                contentDescription = "Partilhar resposta",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (message.content.length >= 80) {
+                            IconButton(onClick = onExportPdf) {
+                                Icon(
+                                    imageVector = Icons.Default.PictureAsPdf,
+                                    contentDescription = "Exportar resposta como PDF",
+                                    tint = HoloAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

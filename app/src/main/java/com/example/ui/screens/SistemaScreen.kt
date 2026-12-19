@@ -25,9 +25,12 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Notifications
@@ -36,7 +39,9 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Reply
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
@@ -96,6 +101,7 @@ fun SistemaScreen(
     deviceController: RaphaelControleAndroid,
     onSaveMemory: (String, String, String, Int, MemoryEntity?) -> Unit,
     onDeleteMemory: (MemoryEntity) -> Unit,
+    onReplyNotification: (String, String) -> Unit,
     onExecuteDeviceAction: (() -> ActionExecutionResult) -> Unit,
     onRefreshTelemetry: () -> Unit,
     onRequestPermission: (String) -> Unit,
@@ -105,6 +111,8 @@ fun SistemaScreen(
     onUpdatePollinations: (String, String, String) -> Unit,
     onUpdateThirdParty: (String, String, String, String) -> Unit,
     onUpdateVoiceTuning: (Float, Float, Boolean, Boolean, Boolean) -> Unit,
+    onUpdateRoboticVoice: (Boolean) -> Unit = {},
+    onTestRoboticVoice: () -> Unit = {},
     onUpdateVoiceCaptureMode: (VoiceCaptureMode) -> Unit,
     onUpdatePalette: (HologramThemePalette) -> Unit,
     onUpdateConfirmSensitive: (Boolean) -> Unit,
@@ -159,6 +167,7 @@ fun SistemaScreen(
                 installedApps = installedApps,
                 notifications = notifications,
                 deviceController = deviceController,
+                onReplyNotification = onReplyNotification,
                 onExecute = onExecuteDeviceAction
             )
 
@@ -181,6 +190,8 @@ fun SistemaScreen(
                 onUpdatePollinations = onUpdatePollinations,
                 onUpdateThirdParty = onUpdateThirdParty,
                 onUpdateVoiceTuning = onUpdateVoiceTuning,
+                onUpdateRoboticVoice = onUpdateRoboticVoice,
+                onTestRoboticVoice = onTestRoboticVoice,
                 onUpdateVoiceCaptureMode = onUpdateVoiceCaptureMode,
                 onUpdatePalette = onUpdatePalette,
                 onUpdateConfirmSensitive = onUpdateConfirmSensitive,
@@ -365,9 +376,12 @@ private fun ControlsSubView(
     installedApps: List<InstalledAppInfo>,
     notifications: List<CapturedNotification>,
     deviceController: RaphaelControleAndroid,
+    onReplyNotification: (String, String) -> Unit,
     onExecute: (() -> ActionExecutionResult) -> Unit
 ) {
     var appFilter by remember { mutableStateOf("") }
+    var replyingTo by remember { mutableStateOf<CapturedNotification?>(null) }
+    var replyText by remember { mutableStateOf("") }
     val filteredApps = remember(installedApps, appFilter) {
         if (appFilter.isBlank()) installedApps.take(16)
         else installedApps.filter { it.label.contains(appFilter, ignoreCase = true) }.take(20)
@@ -394,7 +408,10 @@ private fun ControlsSubView(
                 Triple("Calendário", Icons.Default.CalendarMonth) { deviceController.openCalendar() },
                 Triple("Wi-Fi", Icons.Default.Wifi) { deviceController.openSystemSettings("wifi") },
                 Triple("Bluetooth", Icons.Default.Bluetooth) { deviceController.openSystemSettings("bluetooth") },
-                Triple("Definições", Icons.Default.Settings) { deviceController.openSystemSettings("main") }
+                Triple("Definições", Icons.Default.Settings) { deviceController.openSystemSettings("main") },
+                Triple("Lanterna", Icons.Default.FlashlightOn) { deviceController.toggleFlashlight() },
+                Triple("TV / Cast", Icons.Default.Cast) { deviceController.openCastSettings() },
+                Triple("Casa Intel.", Icons.Default.Home) { deviceController.openSmartHomeAppOrFallback() }
             )
             actions.chunked(3).forEach { rowItems ->
                 Row(
@@ -414,6 +431,15 @@ private fun ControlsSubView(
                         }
                     }
                 }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            OutlinedButton(
+                onClick = { onExecute { deviceController.getPairedBluetoothDeviceNames().second } },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Listar Fones, Colunas & TVs Bluetooth Pareados")
             }
         }
 
@@ -438,7 +464,7 @@ private fun ControlsSubView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Ative o acesso às notificações para o RAPHAEL ler e resumir alertas importantes.",
+                            text = "Ative o acesso às notificações para o RAPHAEL ler e responder mensagens (WhatsApp, SMS e E-mail).",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
@@ -457,22 +483,75 @@ private fun ControlsSubView(
                 )
             }
         } else {
-            items(notifications.take(6), key = { it.key }) { n ->
+            items(notifications.take(10), key = { it.key }) { n ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
                     border = BorderStroke(1.dp, if (n.isImportant) HoloAmber else HoloPanelBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "${n.appName} ${if (n.isImportant) "• PRIORITÁRIA" else ""}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (n.isImportant) HoloAmber else MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${n.appName} ${if (n.isImportant) "• PRIORITÁRIA" else ""}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (n.isImportant) HoloAmber else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (n.canReply) {
+                                IconButton(onClick = {
+                                    replyingTo = n
+                                    replyText = ""
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Reply,
+                                        contentDescription = "Responder notificação",
+                                        tint = HoloEmerald
+                                    )
+                                }
+                            }
+                        }
                         Text(text = n.title, style = MaterialTheme.typography.titleMedium)
                         Text(text = n.text, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
+            }
+        }
+
+        if (replyingTo != null) {
+            item {
+                AlertDialog(
+                    onDismissRequest = { replyingTo = null },
+                    containerColor = ElevatedHoloSurface,
+                    title = { Text("Responder a ${replyingTo?.title}") },
+                    text = {
+                        OutlinedTextField(
+                            value = replyText,
+                            onValueChange = { replyText = it },
+                            label = { Text("Escreva a sua resposta...") },
+                            minLines = 2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val target = replyingTo
+                                if (target != null && replyText.isNotBlank()) {
+                                    onReplyNotification(target.key, replyText)
+                                }
+                                replyingTo = null
+                            },
+                            enabled = replyText.isNotBlank()
+                        ) { Text("Enviar") }
+                    },
+                    dismissButton = {
+                        OutlinedButton(onClick = { replyingTo = null }) { Text("Cancelar") }
+                    }
+                )
             }
         }
 
@@ -551,8 +630,13 @@ private fun DeviceSubView(
         }
 
         item {
+            val archLabel = if (telemetry.is32BitOnly) "32-bit (${telemetry.cpuAbi}) • Otimizado" else "64-bit (${telemetry.cpuAbi})"
+            val freeStorage = "%.1f GB livres".format(telemetry.storageFreeGb)
             val rows = listOf(
                 Triple("Dispositivo", "${telemetry.manufacturer} ${telemetry.deviceModel}", Icons.Default.PhoneAndroid),
+                Triple("Arquitetura CPU", archLabel, Icons.Default.Memory),
+                Triple("Memória RAM", "${telemetry.ramFreeMb} MB livres de ${telemetry.ramTotalMb} MB", Icons.Default.Memory),
+                Triple("Armazenamento", freeStorage, Icons.Default.Storage),
                 Triple("Sistema", "Android ${telemetry.androidVersion} (API ${telemetry.sdkInt})", Icons.Default.Settings),
                 Triple("Bateria", "${telemetry.batteryPercent}% (${if (telemetry.isCharging) "A carregar" else "Em uso"})", Icons.Default.BatteryChargingFull),
                 Triple("Conectividade", telemetry.networkStatus, Icons.Default.Wifi),
@@ -607,7 +691,12 @@ private fun PermissionsSubView(
         add(Triple("Leitura de Notificações", deviceController.isNotificationListenerEnabled()) {
             onExecute { deviceController.openNotificationAccessSettings() }
         })
-        add(Triple("Contactos (Chamadas / SMS)", deviceController.hasPermission(Manifest.permission.READ_CONTACTS)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            add(Triple("Bluetooth (Fones, Colunas & TVs)", deviceController.hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) {
+                onRequestPermission(Manifest.permission.BLUETOOTH_CONNECT)
+            })
+        }
+        add(Triple("Contactos (Chamadas / SMS / WhatsApp)", deviceController.hasPermission(Manifest.permission.READ_CONTACTS)) {
             onRequestPermission(Manifest.permission.READ_CONTACTS)
         })
         add(Triple("Localização Aproximada", deviceController.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {

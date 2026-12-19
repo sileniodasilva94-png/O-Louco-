@@ -34,6 +34,7 @@ import com.example.maps.RaphaelMapas
 import com.example.notifications.RaphaelNotificationReaderImpl
 import com.example.notifications.RaphaelNotificationStore
 import com.example.system.RaphaelControleAndroid
+import com.example.system.RaphaelToolbox
 import com.example.agenda.RaphaelSecretaria
 import com.example.voice.HologramPhase
 import com.example.voice.RaphaelVoiceBus
@@ -74,7 +75,8 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         orchestrator = orchestrator,
         deviceController = deviceController,
         secretaryManager = secretaria,
-        mapsNavigator = mapsNavigator
+        mapsNavigator = mapsNavigator,
+        notificationReader = notificationReader
     )
 
     val settings: StateFlow<RaphaelSettings> = config.settingsFlow.stateIn(
@@ -115,6 +117,9 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     private val _researchSummary = MutableStateFlow("")
     val researchSummary: StateFlow<String> = _researchSummary.asStateFlow()
+
+    private val _researchReferenceImage = MutableStateFlow<String?>(null)
+    val researchReferenceImage: StateFlow<String?> = _researchReferenceImage.asStateFlow()
 
     private val _mapResults = MutableStateFlow<List<MapPlaceResult>>(emptyList())
     val mapResults: StateFlow<List<MapPlaceResult>> = _mapResults.asStateFlow()
@@ -174,10 +179,10 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             if (transcriptRes.success && spoken.isNotBlank()) {
                 val s = config.currentSettings()
                 val lower = spoken.lowercase()
-                val containsWake = lower.contains("raphael") || lower.contains("rafael")
+                val containsWake = lower.contains("raphael") || lower.contains("rafael") || lower.contains("rapha") || lower.contains("rafa")
                 if (audioEvent.directPushToTalk || !s.wakeWordEnabled || containsWake) {
                     val cleaned = if (containsWake) {
-                        spoken.replace(Regex("(?i)\\b(raphael|rafael)\\b[,:\\s]*"), "").trim().ifBlank { spoken }
+                        spoken.replace(Regex("(?i)\\b(ei|oi|ola|olá)?\\s*(raphael|rafael|rapha|rafa)\\b[,:\\s]*"), "").trim().ifBlank { spoken }
                     } else {
                         spoken
                     }
@@ -185,7 +190,7 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                     sendCommand(cleaned, speakResult = true)
                 } else {
                     RaphaelVoiceBus.update {
-                        it.copy(statusExplanation = "Ouvi \"$spoken\" (diga \"Raphael\" ou desative palavra-chave).")
+                        it.copy(statusExplanation = "Ouvi \"$spoken\" (diga \"Rapha\" ou \"Raphael\" ou desative palavra-chave).")
                     }
                 }
             } else if (!transcriptRes.success) {
@@ -364,12 +369,16 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val sources = orchestrator.performWebResearch(query)
                 _researchResults.value = sources
+                _researchReferenceImage.value = orchestrator.resolveReferenceImageUrl(query, sources)
                 val output = orchestrator.processTextOrMission(
                     userInput = "Pesquisa e compara fontes sobre: $query",
                     settings = config.currentSettings(),
                     forcedAgent = RaphaelAgent.PESQUISA
                 )
                 _researchSummary.value = output.text
+                if (!output.imageUrl.isNullOrBlank()) {
+                    _researchReferenceImage.value = output.imageUrl
+                }
             } finally {
                 _isBusy.value = false
             }
@@ -410,6 +419,67 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         val res = action()
         _statusToast.value = res.message
         refreshDeviceState()
+    }
+
+    fun speakText(text: String) {
+        if (text.isNotBlank()) {
+            RaphaelVoiceService.speak(context, text)
+        }
+    }
+
+    fun handleVoiceIntentResult(spokenText: String) {
+        val cleaned = spokenText
+            .replace(Regex("(?i)^\\s*(ei|oi|ola|olá)?\\s*(raphael|rafael|rapha|rafa)[,:\\s]*"), "")
+            .trim()
+            .ifBlank { spokenText.trim() }
+        sendCommand(cleaned, speakResult = true)
+    }
+
+    fun sendDirectNotificationReply(key: String, replyText: String) {
+        val res = notificationReader.replyToNotification(key, replyText)
+        _statusToast.value = res.message
+    }
+
+    fun exportPdf(title: String, content: String) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                RaphaelToolbox.exportTextToPdfAndShare(context, title, content)
+            }
+            _statusToast.value = res.message
+        }
+    }
+
+    fun exportMemoriesBackup() {
+        viewModelScope.launch {
+            val all = memoryRepository.getMemoriesSnapshot()
+            val body = buildString {
+                appendLine("BACKUP MEMÓRIA PERSISTENTE — RAPHAEL AI 1988004")
+                appendLine("Total de registos: ${all.size}")
+                appendLine()
+                all.forEach { m ->
+                    appendLine("[${m.category}] ${m.title} (Importância ${m.importance}/5)")
+                    appendLine(m.content)
+                    appendLine("---")
+                }
+            }
+            val res = withContext(Dispatchers.IO) {
+                RaphaelToolbox.exportTextFileAndShare(context, "raphael_memorias_backup.txt", body)
+            }
+            _statusToast.value = res.message
+        }
+    }
+
+    fun clearTempCache() {
+        viewModelScope.launch {
+            val freed = withContext(Dispatchers.IO) { RaphaelToolbox.clearAppTempCache(context) }
+            val kb = freed / 1024L
+            _statusToast.value = "Cache temporário limpo (${kb} KB libertados) — app mais leve!"
+            refreshDeviceState()
+        }
+    }
+
+    fun triggerDailyBriefing() {
+        sendCommand("briefing do dia", speakResult = true)
     }
 
     // Settings updates
@@ -483,6 +553,17 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateConfirmSensitive(confirm: Boolean) {
         viewModelScope.launch { config.updateSettings { it.copy(confirmSensitiveActions = confirm) } }
+    }
+
+    fun updateRoboticVoice(enabled: Boolean) {
+        viewModelScope.launch {
+            config.updateSettings { it.copy(roboticVoiceEnabled = enabled) }
+            _statusToast.value = if (enabled) {
+                "Voz robótica sintética ativada."
+            } else {
+                "Voz robótica desativada (modo padrão)."
+            }
+        }
     }
 
     fun updateHideInstallSetupBanner(hide: Boolean) {

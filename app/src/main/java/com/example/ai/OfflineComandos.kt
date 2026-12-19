@@ -8,7 +8,9 @@ import com.example.core.PendingSensitiveAction
 import com.example.core.SecretaryManager
 import com.example.core.SensitiveActionType
 import com.example.data.MemoryRepository
+import com.example.system.RaphaelToolbox
 import java.text.Normalizer
+import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
 
@@ -39,6 +41,14 @@ class OfflineComandos(
         val norm = stripConversationalPrefixes(normalize(text))
         val title = settings.userTitle
 
+        // 0. Bare wake word acknowledgment
+        if (norm.isBlank() || norm == "rapha" || norm == "raphael" || norm == "rafael" || norm == "ei rapha" || norm == "oi rapha") {
+            return OfflineResolution.Handled(
+                responseText = "Sim, $title! Estou a ouvir e pronto para ajudar.",
+                agentTag = "VOZ"
+            )
+        }
+
         // 1. Identity & Creator protection (always local & instant)
         if (norm.contains("quem te criou") || norm.contains("quem e o teu criador") ||
             norm.contains("quem criou o raphael") || norm.contains("tua identidade")
@@ -49,7 +59,21 @@ class OfflineComandos(
             )
         }
 
-        // 2. Date & Time
+        // 2. Jokes & Motivation (instant offline!)
+        if (norm.contains("piada") || norm.contains("faz me rir") || norm.contains("conta uma anedota") || norm.contains("humor")) {
+            return OfflineResolution.Handled(
+                responseText = RaphaelToolbox.randomJoke(),
+                agentTag = "HUMOR LOCAL"
+            )
+        }
+        if (norm.contains("motivac") || norm.contains("frase do dia") || norm.contains("inspira me")) {
+            return OfflineResolution.Handled(
+                responseText = RaphaelToolbox.randomMotivation(),
+                agentTag = "INSPIRAÇÃO"
+            )
+        }
+
+        // 3. Date & Time & Daily Briefing
         if (norm.contains("que horas sao") || norm.contains("horas atuais") || norm == "horas" || norm.contains("que hora e")) {
             val t = deviceController.getTelemetry()
             return OfflineResolution.Handled(
@@ -64,9 +88,39 @@ class OfflineComandos(
                 agentTag = "TELEMETRIA LOCAL"
             )
         }
+        if (norm.contains("briefing") || norm.contains("resumo do dia") || norm.contains("bom dia raphael") || norm.contains("bom dia")) {
+            val t = deviceController.getTelemetry()
+            val agenda = secretaryManager.summarizeTodaySchedule()
+            val notifs = if (notificationReader.isNotificationAccessEnabled()) {
+                val c = notificationReader.getCapturedNotifications().size
+                "Tem $c notificação(ões) capturada(s)."
+            } else {
+                "Acesso a notificações pendente."
+            }
+            val quote = RaphaelToolbox.randomMotivation()
+            return OfflineResolution.Handled(
+                responseText = "Briefing para $title • ${t.timeFormatted}, ${t.dateFormatted}. Bateria: ${t.batteryPercent}%. Rede: ${t.networkStatus}. $agenda $notifs Frase: \"$quote\"",
+                agentTag = "BRIEFING DIÁRIO"
+            )
+        }
 
-        // 3. Battery & Network & Device Info
-        if (norm.contains("otimizacao de bateria") || norm.contains("segundo plano") && norm.contains("bateria")) {
+        // 4. Quick Offline Calculator ("quanto é 25*4", "calcular 100 / 5")
+        val calcMatch = Regex("^(?:quanto e|quanto da|calcula|calcular|resolve|resolver)\\s+([0-9+\\-*/×÷^%().,\\sx]+)$").find(norm)
+        if (calcMatch != null) {
+            val expr = calcMatch.groupValues[1].trim()
+            val res = RaphaelToolbox.evaluateMath(expr)
+            if (res.isSuccess) {
+                val value = res.getOrThrow()
+                val formatted = if (value % 1.0 == 0.0) value.toLong().toString() else "%.4f".format(Locale.ROOT, value).trimEnd('0').trimEnd('.')
+                return OfflineResolution.Handled(
+                    responseText = "$title, $expr = $formatted.",
+                    agentTag = "CALCULADORA LOCAL"
+                )
+            }
+        }
+
+        // 5. Battery, RAM, Storage, 32-bit, Network & Device Info
+        if (norm.contains("otimizacao de bateria") || (norm.contains("segundo plano") && norm.contains("bateria"))) {
             val res = deviceController.openBatteryOptimizationSettings()
             return OfflineResolution.Handled(res.message, "DISPOSITIVO")
         }
@@ -85,30 +139,147 @@ class OfflineComandos(
                 agentTag = "DISPOSITIVO"
             )
         }
-        if (norm.contains("informacoes do dispositivo") || norm.contains("sobre o telemovel") || norm.contains("modelo do telemovel")) {
+        if (norm.contains("memoria ram") || norm.contains("armazenamento") || norm.contains("espaco livre") ||
+            norm.contains("informacoes do dispositivo") || norm.contains("sobre o telemovel") || norm.contains("modelo do telemovel")
+        ) {
             val t = deviceController.getTelemetry()
+            val arch = if (t.is32BitOnly) "32-bit (${t.cpuAbi})" else "64-bit (${t.cpuAbi})"
+            val freeGb = "%.1f".format(Locale.ROOT, t.storageFreeGb)
             return OfflineResolution.Handled(
-                responseText = "$title, dispositivo ${t.manufacturer} ${t.deviceModel}, Android ${t.androidVersion} (API ${t.sdkInt}), bateria a ${t.batteryPercent}% e rede ${t.networkStatus}.",
+                responseText = "$title, ${t.manufacturer} ${t.deviceModel} • Android ${t.androidVersion} • Arquitetura $arch • RAM livre: ${t.ramFreeMb}/${t.ramTotalMb} MB • Espaço livre: $freeGb GB • Bateria ${t.batteryPercent}%.",
                 agentTag = "DISPOSITIVO"
             )
         }
 
-        // 4. Read / Summarize Notifications
-        if (norm.contains("notificac") && (norm.contains("ler") || norm.contains("resum") || norm.contains("quais") || norm.contains("ver"))) {
+        // 6. Flashlight & Volume controls (instant hardware!)
+        if (norm.contains("ligar lanterna") || norm.contains("liga a lanterna") || norm.contains("acender lanterna") || norm == "lanterna") {
+            return OfflineResolution.Handled(deviceController.toggleFlashlight(true).message, "HARDWARE")
+        }
+        if (norm.contains("desligar lanterna") || norm.contains("desliga a lanterna") || norm.contains("apagar lanterna")) {
+            return OfflineResolution.Handled(deviceController.toggleFlashlight(false).message, "HARDWARE")
+        }
+        if (norm.contains("aumentar volume") || norm.contains("aumenta o volume") || norm.contains("mais alto") || norm.contains("subir volume")) {
+            return OfflineResolution.Handled(deviceController.adjustMediaVolume(2).message, "ÁUDIO")
+        }
+        if (norm.contains("diminuir volume") || norm.contains("baixar volume") || norm.contains("baixa o volume") || norm.contains("mais baixo")) {
+            return OfflineResolution.Handled(deviceController.adjustMediaVolume(-2).message, "ÁUDIO")
+        }
+        if (norm.contains("silenciar") || norm.contains("modo mudo") || norm.contains("mutar") || norm.contains("tirar o som")) {
+            return OfflineResolution.Handled(deviceController.setMediaMuted(true).message, "ÁUDIO")
+        }
+        if (norm.contains("desmutar") || norm.contains("ativar som") || norm.contains("voltar som")) {
+            return OfflineResolution.Handled(deviceController.setMediaMuted(false).message, "ÁUDIO")
+        }
+
+        // 7. TV, Headphones, Soundbars, Fridge & Smart Home (real Android APIs!)
+        if (norm.contains("bluetooth") && (norm.contains("ligad") || norm.contains("paread") || norm.contains("conectad") || norm.contains("fones") || norm.contains("aparelhos") || norm.contains("ver") || norm.contains("listar"))) {
+            val (names, res) = deviceController.getPairedBluetoothDeviceNames()
+            val detail = if (names.isNotEmpty()) res.message else "${res.message} Posso abrir as definições de Bluetooth para emparelhar fones, TV ou colunas."
+            return OfflineResolution.Handled(detail, "BLUETOOTH")
+        }
+        if (norm.contains("conectar") || norm.contains("ligar a tv") || norm.contains("espelhar") || norm.contains("transmitir") || norm.contains("cast") ||
+            norm.contains("refrigerador") || norm.contains("geladeira") || norm.contains("frigorifico") || norm.contains("smart tv") ||
+            norm.contains("google home") || norm.contains("smartthings") || norm.contains("thinq") || norm.contains("tuya") || norm.contains("alexa")
+        ) {
+            return if (norm.contains("tv") || norm.contains("espelhar") || norm.contains("transmitir") || norm.contains("cast")) {
+                val res = deviceController.openCastSettings()
+                OfflineResolution.Handled("${res.message} Para TVs inteligentes da mesma rede Wi-Fi, selecione a sua TV no painel de transmissão.", "CONECTIVIDADE")
+            } else {
+                val keyword = when {
+                    norm.contains("thinq") || norm.contains("lg") -> "lg"
+                    norm.contains("samsung") || norm.contains("smartthings") -> "smartthings"
+                    norm.contains("tuya") -> "tuya"
+                    norm.contains("alexa") -> "alexa"
+                    else -> "home"
+                }
+                val res = deviceController.openSmartHomeAppOrFallback(keyword)
+                OfflineResolution.Handled(res.message, "CASA INTELIGENTE")
+            }
+        }
+
+        // 8. Read Emails, Messages & Notifications
+        if ((norm.contains("notificac") || norm.contains("mensagen") || norm.contains("email") || norm.contains("e-mail") || norm.contains("whatsapp")) &&
+            (norm.contains("ler") || norm.contains("le ") || norm.contains("leia") || norm.contains("resum") || norm.contains("quais") || norm.contains("ver") || norm.contains("tenho"))
+        ) {
             if (!notificationReader.isNotificationAccessEnabled()) {
                 deviceController.openNotificationAccessSettings()
                 return OfflineResolution.Handled(
-                    responseText = "$title, o acesso às notificações não está autorizado. Abri o ecrã de definições para que possa conceder permissão ao RAPHAEL AI.",
+                    responseText = "$title, o acesso às notificações não está autorizado. Abri as definições para ativar a leitura de mensagens, WhatsApp e e-mails.",
                     agentTag = "PERMISSÕES"
                 )
             }
+            val filter = when {
+                norm.contains("whatsapp") || norm.contains("zap") -> "whatsapp"
+                norm.contains("email") || norm.contains("e-mail") || norm.contains("gmail") -> "mail"
+                else -> ""
+            }
             return OfflineResolution.Handled(
-                responseText = notificationReader.summarizeNotifications(),
+                responseText = notificationReader.summarizeNotifications(filter),
                 agentTag = "NOTIFICAÇÕES"
             )
         }
 
-        // 5. List installed apps offline
+        // 9. Reply directly to latest WhatsApp/message notification (confirmation dialog)
+        val replyMatch = Regex("^(?:responder|responde|respode)(?:\\s+(?:ao|a|no))?(?:\\s+(?:whatsapp|mensagem|ultima mensagem))?[:\\s]+(.+)$").find(norm)
+        if (replyMatch != null && !norm.contains("email")) {
+            val replyBody = text.substringAfter(":").takeIf { text.contains(":") }?.trim()
+                ?: text.replace(Regex("(?i)^(rapha|raphael|rafael)?[,:\\s]*(responder|responde)(\\s+(ao|a|no))?(\\s+(whatsapp|mensagem|ultima mensagem))?\\s*"), "").trim()
+            val latest = notificationReader.getCapturedNotifications().firstOrNull { it.canReply }
+            if (latest == null) {
+                return OfflineResolution.Handled(
+                    responseText = "$title, não existe nenhuma notificação respondível recente (como WhatsApp ou SMS). Verifique se o acesso a notificações está ativo.",
+                    agentTag = "MENSAGENS"
+                )
+            }
+            if (replyBody.isBlank()) {
+                return OfflineResolution.Handled(
+                    responseText = "$title, indique o texto da resposta. Ex.: \"Responder: já vou aí\".",
+                    agentTag = "MENSAGENS"
+                )
+            }
+            if (settings.confirmSensitiveActions) {
+                return OfflineResolution.NeedsConfirmation(
+                    promptText = "$title, confirma responder a ${latest.title} (${latest.appName}) com: \"$replyBody\"?",
+                    pendingAction = PendingSensitiveAction(
+                        id = UUID.randomUUID().toString(),
+                        title = "Responder Notificação",
+                        description = "Para: ${latest.title} (${latest.appName})\nResposta: $replyBody",
+                        actionType = SensitiveActionType.REPLY_NOTIFICATION,
+                        target = latest.key,
+                        payload = replyBody
+                    )
+                )
+            }
+            return OfflineResolution.Handled(notificationReader.replyToNotification(latest.key, replyBody).message, "MENSAGENS")
+        }
+
+        // 10. Recall & Save Persistent Memory
+        if (norm.contains("o que sabes sobre mim") || norm.contains("minhas memorias") || norm.contains("o que guardaste") || norm.contains("minha memoria")) {
+            val mems = memoryRepository.getMemoriesSnapshot().take(8)
+            val summary = if (mems.isEmpty()) {
+                "$title, ainda não guardei preferências pessoais suas. Diga por exemplo: \"Memoriza que prefiro café sem açúcar\"."
+            } else {
+                "$title, recordo ${mems.size} memória(s): " + mems.joinToString("; ") { it.content }
+            }
+            return OfflineResolution.Handled(summary, "MEMÓRIA PERSISTENTE")
+        }
+        if (norm.startsWith("guarda na memoria") || norm.startsWith("guardar na memoria") || norm.startsWith("memoriza") || norm.startsWith("lembra para sempre")) {
+            val fact = text.replace(Regex("(?i)^(guarda na memoria|guardar na memoria|memoriza que|memoriza|lembra para sempre que|lembra para sempre)[:\\s]*"), "").trim()
+            if (fact.isNotBlank()) {
+                memoryRepository.saveMemory(
+                    category = "INSTRUCAO",
+                    title = fact.take(42),
+                    content = fact,
+                    importance = 4
+                )
+                return OfflineResolution.Handled(
+                    responseText = "$title, informação gravada na minha memória persistente de longo prazo.",
+                    agentTag = "MEMÓRIA PERSISTENTE"
+                )
+            }
+        }
+
+        // 11. List installed apps offline
         if (norm.contains("que apps") || norm.contains("quais apps") || norm.contains("aplicacoes instaladas") ||
             norm.contains("lista de apps") || norm.contains("aplicativos instalados")
         ) {
@@ -120,7 +291,16 @@ class OfflineComandos(
             )
         }
 
-        // 6. System Timers & Alarms & Agenda reminders (offline)
+        // 12. Open Websites directly ("abrir site youtube.com", "entrar no site g1.globo.com")
+        val siteMatch = Regex("^(?:abrir|abre|entrar no|entra no|aceder ao|ir ao|mostrar)\\s+(?:o\\s+)?(?:site|pagina|link)\\s+(.+)$").find(norm)
+        if (siteMatch != null) {
+            val rawSite = text.replace(Regex("(?i)^(rapha|raphael|rafael)?[,:\\s]*(abrir|abre|entrar no|entra no|aceder ao|ir ao|mostrar)\\s+(o\\s+)?(site|pagina|página|link)\\s+"), "").trim()
+            val url = RaphaelToolbox.normalizeUrl(rawSite)
+            val res = deviceController.openBrowser(url)
+            return OfflineResolution.Handled("${res.message} ($url)", "WEB")
+        }
+
+        // 13. System Timers, Alarms & Agenda reminders (supports HH:mm AND "daqui a X min")
         if (norm.contains("temporizador") || norm.contains("timer") || norm.contains("cronometro")) {
             val seconds = extractSecondsDuration(norm)
             if (seconds != null) {
@@ -145,18 +325,21 @@ class OfflineComandos(
         }
 
         if (norm.startsWith("lembra-me") || norm.startsWith("lembrar ") || norm.startsWith("criar lembrete") ||
-            norm.startsWith("agendar ") || norm.startsWith("criar alarme") || norm.startsWith("alarme para") ||
-            norm.startsWith("colocar alarme") || norm.startsWith("definir alarme") || norm.startsWith("marcar alarme")
+            norm.startsWith("agendar ") || norm.startsWith("marcar ") || norm.startsWith("faz agenda") ||
+            norm.startsWith("criar agenda") || norm.startsWith("criar compromisso") || norm.startsWith("criar alarme") ||
+            norm.startsWith("alarme para") || norm.startsWith("colocar alarme") || norm.startsWith("definir alarme") ||
+            norm.startsWith("marcar alarme")
         ) {
             val isAlarm = norm.contains("alarme")
-            val minutesOffset = extractMinutesOffset(norm) ?: 10
+            val triggerAt = extractSpecificTimeMillis(norm)
+                ?: (System.currentTimeMillis() + (extractMinutesOffset(norm) ?: 10) * 60_000L)
             val cleanTitle = text
-                .replace(Regex("(?i)^(raphael[,:\\s]*|por favor[,:\\s]*)?(lembra-me de|lembrar de|criar lembrete para|criar alarme para|colocar alarme para|definir alarme para|marcar alarme para|alarme para|agendar)\\s*"), "")
+                .replace(Regex("(?i)^(rapha[,:\\s]*|raphael[,:\\s]*|rafael[,:\\s]*|por favor[,:\\s]*)?(lembra-me de|lembrar de|criar lembrete para|criar compromisso|criar agenda|faz agenda|criar alarme para|colocar alarme para|definir alarme para|marcar alarme para|alarme para|agendar|marcar)\\s*"), "")
                 .replace(Regex("(?i)\\b(em|daqui a)\\s+\\d+\\s*(minutos?|min|horas?|h)\\b"), "")
+                .replace(Regex("(?i)\\b(as|às)\\s+\\d{1,2}[:h]\\d{0,2}\\b"), "")
                 .trim()
                 .ifBlank { if (isAlarm) "Alarme Raphael" else "Compromisso agendado" }
 
-            val triggerAt = System.currentTimeMillis() + minutesOffset * 60_000L
             secretaryManager.createAgendaEvent(
                 title = cleanTitle,
                 description = "Criado por instrução direta ($text)",
@@ -165,10 +348,11 @@ class OfflineComandos(
                 notify5MinBefore = !isAlarm,
                 isAlarm = isAlarm
             )
-            val label = if (isAlarm) "Alarme" else "Lembrete"
+            val cal = Calendar.getInstance().apply { timeInMillis = triggerAt }
+            val hhmm = String.format(Locale.ROOT, "%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+            val label = if (isAlarm) "Alarme" else "Compromisso"
             return OfflineResolution.Handled(
-                responseText = "$title, $label \"$cleanTitle\" programado para daqui a $minutesOffset minutos" +
-                    if (!isAlarm && minutesOffset > 5) " (com aviso prévio de 5 minutos)." else ".",
+                responseText = "$title, $label \"$cleanTitle\" agendado para as $hhmm na sua aba Hoje!",
                 agentTag = "SECRETÁRIA PESSOAL"
             )
         }
@@ -184,24 +368,7 @@ class OfflineComandos(
             }
         }
 
-        // 7. Save persistent memory directly offline
-        if (norm.startsWith("guarda na memoria") || norm.startsWith("guardar na memoria") || norm.startsWith("memoriza") || norm.startsWith("lembra para sempre")) {
-            val fact = text.replace(Regex("(?i)^(guarda na memoria|guardar na memoria|memoriza que|memoriza|lembra para sempre que|lembra para sempre)[:\\s]*"), "").trim()
-            if (fact.isNotBlank()) {
-                memoryRepository.saveMemory(
-                    category = "INSTRUCAO",
-                    title = fact.take(42),
-                    content = fact,
-                    importance = 4
-                )
-                return OfflineResolution.Handled(
-                    responseText = "$title, informação gravada na minha memória persistente de longo prazo.",
-                    agentTag = "MEMÓRIA PERSISTENTE"
-                )
-            }
-        }
-
-        // 8. Maps & Navigation intents
+        // 14. Maps & Navigation intents
         if (norm.startsWith("navegar para ") || norm.startsWith("rota para ") || norm.startsWith("ir para ") || norm.startsWith("como chegar ")) {
             val destination = norm.replace(Regex("^(navegar para|rota para|ir para|como chegar a|como chegar)\\s+"), "").trim()
             val result = mapsNavigator.navigateTo(destination)
@@ -213,9 +380,9 @@ class OfflineComandos(
             return OfflineResolution.Handled(responseText = result.message, agentTag = "AGENTE DE MAPAS")
         }
 
-        // 9. Sensitive Actions: Calls & SMS (require confirmation if enabled)
+        // 15. Sensitive Actions: Calls, SMS, WhatsApp, Email (with confirmation!)
         if (norm.startsWith("ligar para ") || norm.startsWith("chamar ") || norm.startsWith("telefonar para ")) {
-            val target = text.replace(Regex("(?i)^(raphael[,:\\s]*)?(ligar para|chamar|telefonar para)\\s+"), "").trim()
+            val target = text.replace(Regex("(?i)^(rapha|raphael|rafael)?[,:\\s]*(ligar para|chamar|telefonar para)\\s+"), "").trim()
             val resolved = resolvePhoneOrContact(target)
             if (settings.confirmSensitiveActions) {
                 return OfflineResolution.NeedsConfirmation(
@@ -232,6 +399,49 @@ class OfflineComandos(
                 val res = deviceController.openPhoneDialer(resolved)
                 return OfflineResolution.Handled(res.message, "COMUNICAÇÃO")
             }
+        }
+
+        if (norm.startsWith("whatsapp para ") || norm.startsWith("enviar whatsapp para ") || norm.startsWith("mandar whatsapp para ") || norm.startsWith("zap para ")) {
+            val clean = text.replace(Regex("(?i)^(whatsapp para|enviar whatsapp para|mandar whatsapp para|zap para)\\s+"), "").trim()
+            val parts = clean.split(":", limit = 2)
+            val target = parts.first().trim()
+            val body = parts.getOrNull(1)?.trim().orEmpty()
+            val resolved = resolvePhoneOrContact(target)
+            if (settings.confirmSensitiveActions) {
+                return OfflineResolution.NeedsConfirmation(
+                    promptText = "$title, confirma abrir o WhatsApp para $resolved" + if (body.isNotBlank()) " com: \"$body\"?" else "?",
+                    pendingAction = PendingSensitiveAction(
+                        id = UUID.randomUUID().toString(),
+                        title = "Confirmar WhatsApp",
+                        description = "Contacto: $resolved" + if (body.isNotBlank()) "\nMensagem: $body" else "",
+                        actionType = SensitiveActionType.OPEN_WHATSAPP,
+                        target = resolved,
+                        payload = body
+                    )
+                )
+            }
+            return OfflineResolution.Handled(deviceController.openWhatsAppChat(resolved, body).message, "WHATSAPP")
+        }
+
+        if (norm.startsWith("enviar email para ") || norm.startsWith("mandar email para ") || norm.startsWith("email para ") || norm.startsWith("enviar e-mail para ")) {
+            val clean = text.replace(Regex("(?i)^(enviar e-?mail para|mandar e-?mail para|e-?mail para)\\s+"), "").trim()
+            val parts = clean.split(":", limit = 2)
+            val recipient = parts.first().trim()
+            val body = parts.getOrNull(1)?.trim().orEmpty()
+            if (settings.confirmSensitiveActions) {
+                return OfflineResolution.NeedsConfirmation(
+                    promptText = "$title, confirma preparar um e-mail para $recipient?",
+                    pendingAction = PendingSensitiveAction(
+                        id = UUID.randomUUID().toString(),
+                        title = "Confirmar E-mail",
+                        description = "Para: $recipient" + if (body.isNotBlank()) "\nTexto: $body" else "",
+                        actionType = SensitiveActionType.SEND_EMAIL,
+                        target = recipient,
+                        payload = "Mensagem|$body"
+                    )
+                )
+            }
+            return OfflineResolution.Handled(deviceController.composeEmail(recipient, "Mensagem via Raphael AI", body).message, "E-MAIL")
         }
 
         if (norm.startsWith("enviar sms para ") || norm.startsWith("preparar sms para ") || norm.startsWith("mensagem para ")) {
@@ -259,7 +469,7 @@ class OfflineComandos(
             }
         }
 
-        // 10. Android System Controls & App Launching (natural PT verbs & articles, 100% offline)
+        // 16. Android System Controls & App Launching (natural PT verbs & articles, 100% offline)
         val openRegex = Regex("^(abrir|abre|abra|iniciar|inicia|executar|executa|lancar|aceder|entra no|entra na|entrar no|entrar na|vai ao|vai a|vai para o|vai para a|mostrar|mostra|liga o|liga a|ligar o|ligar a)\\s+(.+)$")
         val openMatch = openRegex.find(norm)
         if (openMatch != null) {
@@ -281,7 +491,7 @@ class OfflineComandos(
             return executeTargetLaunch(cleanTarget)
         }
 
-        // Direct short command without verb (e.g. "tirar foto", "camera", "definicoes", "wifi")
+        // Direct short command without verb
         if (norm == "tirar foto" || norm == "tira uma foto" || norm == "camara" || norm == "camera") {
             return OfflineResolution.Handled(deviceController.openCamera().message, "CONTROLO ANDROID")
         }
@@ -289,7 +499,7 @@ class OfflineComandos(
             return OfflineResolution.Handled(deviceController.openSystemSettings("main").message, "CONTROLO ANDROID")
         }
 
-        // 11. Guard against bare "fazer pesquisa" without topic
+        // 17. Guard against bare "fazer pesquisa" without topic
         if (norm == "fazer pesquisa" || norm == "pesquisar" || norm == "pesquisa" || norm == "fazer uma pesquisa") {
             return OfflineResolution.Handled(
                 responseText = "$title, indique o tema ou assunto que pretende pesquisar. Exemplo: \"Pesquisa sobre buracos negros\".",
@@ -314,10 +524,15 @@ class OfflineComandos(
             cleanTarget.contains("wi-fi") || cleanTarget.contains("wifi") -> deviceController.openSystemSettings("wifi")
             cleanTarget.contains("bluetooth") -> deviceController.openSystemSettings("bluetooth")
             cleanTarget.contains("notificac") -> deviceController.openSystemSettings("notificacoes")
+            cleanTarget.contains("lanterna") -> deviceController.toggleFlashlight(true)
+            cleanTarget.contains("cast") || cleanTarget.contains("tv") || cleanTarget.contains("transmitir") ->
+                deviceController.openCastSettings()
             cleanTarget.contains("definicoes") || cleanTarget.contains("configuracoes") || cleanTarget.contains("ajustes") ->
                 deviceController.openSystemSettings("main")
             cleanTarget.contains("informacoes do dispositivo") || cleanTarget.contains("sobre o telefone") ->
                 deviceController.openSystemSettings("device")
+            cleanTarget.contains(".") && !cleanTarget.contains(" ") ->
+                deviceController.openBrowser(RaphaelToolbox.normalizeUrl(cleanTarget))
             else -> deviceController.openAppByNameOrPackage(cleanTarget)
         }
         return OfflineResolution.Handled(res.message, "CONTROLO ANDROID")
@@ -325,7 +540,7 @@ class OfflineComandos(
 
     private fun stripConversationalPrefixes(norm: String): String {
         return norm
-            .replace(Regex("^(raphael|rafael|ei raphael|ola raphael|por favor)[,:\\s]+"), "")
+            .replace(Regex("^(ei\\s+|oi\\s+|ola\\s+)?(raphael|rafael|rapha|rafa)[,:\\s]+"), "")
             .replace(Regex("^(pode|podes|consegues|quero que|quero|preciso que|tenta|vai)\\s+"), "")
             .trim()
     }
@@ -335,6 +550,23 @@ class OfflineComandos(
         if (digitsOnly.length >= 6) return digitsOnly
         val (matches, _) = deviceController.searchContacts(target)
         return matches.firstOrNull()?.let { "${it.name} (${it.phoneNumber})" } ?: target
+    }
+
+    private fun extractSpecificTimeMillis(norm: String): Long? {
+        val m = Regex("(?:as|a)\\s+(\\d{1,2})[:h](\\d{2})?\\b").find(norm) ?: return null
+        val hour = m.groupValues[1].toIntOrNull() ?: return null
+        val minute = m.groupValues[2].toIntOrNull() ?: 0
+        if (hour !in 0..23 || minute !in 0..59) return null
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis()) {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+        return cal.timeInMillis
     }
 
     private fun extractMinutesOffset(norm: String): Int? {

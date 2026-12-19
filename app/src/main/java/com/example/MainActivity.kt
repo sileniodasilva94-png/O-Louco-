@@ -110,6 +110,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val researchResults by viewModel.researchResults.collectAsStateWithLifecycle()
     val researchSummary by viewModel.researchSummary.collectAsStateWithLifecycle()
+    val researchReferenceImage by viewModel.researchReferenceImage.collectAsStateWithLifecycle()
     val mapResults by viewModel.mapResults.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
     val geminiDemoNoticeVisible by viewModel.geminiDemoNoticeVisible.collectAsStateWithLifecycle()
@@ -265,6 +266,9 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                     viewModel.toggleContinuousListening(enabled, hasMicPermission)
                                 },
                                 onSendCommand = { text -> viewModel.sendCommand(text) },
+                                onVoiceIntentResult = viewModel::handleVoiceIntentResult,
+                                onSpeakText = viewModel::speakText,
+                                onExportPdf = viewModel::exportPdf,
                                 onAnalyzePhoto = { uri, q -> viewModel.analyzeSelectedImage(uri, q) },
                                 onResolveSensitiveAction = { approved ->
                                     viewModel.resolveSensitiveAction(approved)
@@ -299,6 +303,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 creations = creations,
                                 researchResults = researchResults,
                                 researchSummary = researchSummary,
+                                researchReferenceImage = researchReferenceImage,
                                 mapResults = mapResults,
                                 isBusy = isBusy,
                                 onRunAgentPrompt = { prompt, agent ->
@@ -310,6 +315,45 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onSearchMapPlaces = viewModel::searchMapPlaces,
                                 onOpenMapCoordinates = viewModel::openMapCoordinates,
                                 onNavigateToDestination = viewModel::navigateToDestination,
+                                onExportPdf = viewModel::exportPdf,
+                                onToggleFlashlight = { viewModel.executeDeviceAction { viewModel.deviceController.toggleFlashlight() } },
+                                onVolumeUp = { viewModel.executeDeviceAction { viewModel.deviceController.adjustMediaVolume(2) } },
+                                onVolumeDown = { viewModel.executeDeviceAction { viewModel.deviceController.adjustMediaVolume(-2) } },
+                                onToggleMute = { m -> viewModel.executeDeviceAction { viewModel.deviceController.setMediaMuted(m) } },
+                                onOpenCast = { viewModel.executeDeviceAction { viewModel.deviceController.openCastSettings() } },
+                                onCheckBluetooth = {
+                                    val (_, res) = viewModel.deviceController.getPairedBluetoothDeviceNames()
+                                    if (res.requiresPermission != null) {
+                                        singlePermissionLauncher.launch(res.requiresPermission)
+                                    } else {
+                                        viewModel.executeDeviceAction { res }
+                                    }
+                                },
+                                onOpenSmartHome = { viewModel.executeDeviceAction { viewModel.deviceController.openSmartHomeAppOrFallback() } },
+                                onOpenSite = { url ->
+                                    viewModel.executeDeviceAction {
+                                        viewModel.deviceController.openBrowser(com.example.system.RaphaelToolbox.normalizeUrl(url))
+                                    }
+                                },
+                                onOpenWhatsApp = { num, msg ->
+                                    viewModel.executeDeviceAction { viewModel.deviceController.openWhatsAppChat(num, msg) }
+                                },
+                                onComposeEmail = { to, subj, body ->
+                                    viewModel.executeDeviceAction { viewModel.deviceController.composeEmail(to, subj, body) }
+                                },
+                                onOpenBatterySettings = {
+                                    viewModel.executeDeviceAction { viewModel.deviceController.openBatteryOptimizationSettings() }
+                                },
+                                onOpenNotificationSettings = {
+                                    viewModel.executeDeviceAction { viewModel.deviceController.openNotificationAccessSettings() }
+                                },
+                                onExportMemoriesBackup = viewModel::exportMemoriesBackup,
+                                onClearCache = viewModel::clearTempCache,
+                                onTriggerBriefing = {
+                                    viewModel.triggerDailyBriefing()
+                                    navigateTo(RaphaelDestination.Raphael)
+                                },
+                                onSpeakText = viewModel::speakText,
                                 onJumpToChat = { navigateTo(RaphaelDestination.Raphael) }
                             )
                         }
@@ -324,6 +368,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 deviceController = viewModel.deviceController,
                                 onSaveMemory = viewModel::addOrUpdateMemory,
                                 onDeleteMemory = viewModel::deleteMemory,
+                                onReplyNotification = viewModel::sendDirectNotificationReply,
                                 onExecuteDeviceAction = viewModel::executeDeviceAction,
                                 onRefreshTelemetry = viewModel::refreshDeviceState,
                                 onRequestPermission = { perm -> singlePermissionLauncher.launch(perm) },
@@ -333,6 +378,10 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onUpdatePollinations = viewModel::updatePollinationsConfig,
                                 onUpdateThirdParty = viewModel::updateThirdPartyConfig,
                                 onUpdateVoiceTuning = viewModel::updateVoiceTuning,
+                                onUpdateRoboticVoice = viewModel::updateRoboticVoice,
+                                onTestRoboticVoice = {
+                                    viewModel.speakText("Sistemas online, ${settings.userTitle}. Voz robótica do Raphael ativada e pronta para servir.")
+                                },
                                 onUpdateVoiceCaptureMode = viewModel::updateVoiceCaptureMode,
                                 onUpdatePalette = viewModel::updatePalette,
                                 onUpdateConfirmSensitive = viewModel::updateConfirmSensitive,

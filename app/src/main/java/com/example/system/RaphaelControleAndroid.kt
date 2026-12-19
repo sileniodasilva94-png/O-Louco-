@@ -1,23 +1,30 @@
 package com.example.system
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.AlarmManager
 import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
+import android.os.StatFs
 import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
@@ -42,6 +49,9 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
     companion object {
         private const val CHANNEL_ACTIONS_ID = "raphael_action_shortcuts"
     }
+
+    @Volatile
+    private var flashlightOn = false
 
     override fun getTelemetry(): DeviceTelemetry {
         val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -70,6 +80,21 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
         val dateStr = SimpleDateFormat("EEEE, dd 'de' MMMM 'de' yyyy", ptLocale).format(now)
         val timeStr = SimpleDateFormat("HH:mm", ptLocale).format(now)
 
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        runCatching { am.getMemoryInfo(memInfo) }
+        val ramFreeMb = memInfo.availMem / (1024L * 1024L)
+        val ramTotalMb = memInfo.totalMem / (1024L * 1024L)
+
+        val storageFreeGb = runCatching {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            stat.availableBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        }.getOrDefault(0.0)
+
+        val abis = Build.SUPPORTED_ABIS ?: emptyArray()
+        val cpuAbi = abis.firstOrNull() ?: "unknown"
+        val is32BitOnly = abis.none { it.contains("64") }
+
         return DeviceTelemetry(
             batteryPercent = pct,
             isCharging = isCharging,
@@ -80,7 +105,12 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
             androidVersion = Build.VERSION.RELEASE ?: "?",
             sdkInt = Build.VERSION.SDK_INT,
             dateFormatted = dateStr,
-            timeFormatted = timeStr
+            timeFormatted = timeStr,
+            ramFreeMb = ramFreeMb,
+            ramTotalMb = ramTotalMb,
+            storageFreeGb = storageFreeGb,
+            cpuAbi = cpuAbi,
+            is32BitOnly = is32BitOnly
         )
     }
 
@@ -337,6 +367,179 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return startSafely(intent, "Mensagem SMS preparada para $cleanNum.", "Mensagens")
+    }
+
+    override fun openWhatsAppChat(target: String, message: String): ActionExecutionResult {
+        val digits = target.filter { it.isDigit() }
+        val encodedMsg = Uri.encode(message)
+        if (digits.length >= 7) {
+            val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=$encodedMsg")
+            val waIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.whatsapp")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val direct = startSafely(waIntent, "WhatsApp aberto para $target com mensagem pronta.", "WhatsApp")
+            if (direct.success) return direct
+            val waBizIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.whatsapp.w4b")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val biz = startSafely(waBizIntent, "WhatsApp Business aberto para $target.", "WhatsApp Business")
+            if (biz.success) return biz
+            return startSafely(
+                Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                "Ligação WhatsApp aberta no navegador para $target.",
+                "WhatsApp Web"
+            )
+        }
+        if (message.isNotBlank()) {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, message)
+                setPackage("com.whatsapp")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val res = startSafely(sendIntent, "Mensagem pronta no WhatsApp. Escolha o contacto ($target).", "WhatsApp")
+            if (res.success) return res
+        }
+        return launchByPackageOrAlias("com.whatsapp", "WhatsApp", "whatsapp")
+    }
+
+    override fun composeEmail(recipient: String, subject: String, body: String): ActionExecutionResult {
+        val mailUri = if (recipient.contains("@")) {
+            Uri.parse("mailto:${Uri.encode(recipient.trim())}")
+        } else {
+            Uri.parse("mailto:")
+        }
+        val intent = Intent(Intent.ACTION_SENDTO, mailUri).apply {
+            if (recipient.contains("@")) putExtra(Intent.EXTRA_EMAIL, arrayOf(recipient.trim()))
+            if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+            if (body.isNotBlank()) putExtra(Intent.EXTRA_TEXT, body)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val res = startSafely(intent, "E-mail preparado na sua aplicação de correio.", "E-mail")
+        if (res.success) return res
+        return openAppCategoryOrAlias(Intent.CATEGORY_APP_EMAIL, "gmail", "email", "mail", "outlook")
+    }
+
+    override fun toggleFlashlight(turnOn: Boolean?): ActionExecutionResult {
+        return runCatching {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cameraId = cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return ActionExecutionResult(false, "Este dispositivo não dispõe de lanterna/flash traseiro.")
+            val targetState = turnOn ?: !flashlightOn
+            cm.setTorchMode(cameraId, targetState)
+            flashlightOn = targetState
+            ActionExecutionResult(true, if (targetState) "Lanterna ligada." else "Lanterna desligada.")
+        }.getOrElse { e ->
+            ActionExecutionResult(false, "Não foi possível controlar a lanterna (${e.localizedMessage ?: "ocupada pelo sistema"}).")
+        }
+    }
+
+    override fun adjustMediaVolume(delta: Int): ActionExecutionResult {
+        return runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val direction = when {
+                delta > 0 -> AudioManager.ADJUST_RAISE
+                delta < 0 -> AudioManager.ADJUST_LOWER
+                else -> AudioManager.ADJUST_SAME
+            }
+            val steps = kotlin.math.abs(delta).coerceIn(1, 5)
+            repeat(steps) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+            }
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val pct = (cur * 100) / max
+            ActionExecutionResult(true, "Volume multimédia ajustado para $pct%.")
+        }.getOrElse {
+            ActionExecutionResult(false, "Não foi possível ajustar o volume.")
+        }
+    }
+
+    override fun setMediaMuted(muted: Boolean): ActionExecutionResult {
+        return runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val flag = if (muted) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, flag, AudioManager.FLAG_SHOW_UI)
+            ActionExecutionResult(true, if (muted) "Áudio multimédia silenciado." else "Som multimédia restaurado.")
+        }.getOrElse {
+            ActionExecutionResult(false, "Não foi possível alterar o modo silencioso.")
+        }
+    }
+
+    override fun openCastSettings(): ActionExecutionResult {
+        val castIntent = Intent(Settings.ACTION_CAST_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val res = startSafely(castIntent, "Painel de transmissão para TV/Ecrã aberto.", "Transmitir Ecrã")
+        if (res.success) return res
+        return openSystemSettings("bluetooth")
+    }
+
+    override fun getPairedBluetoothDeviceNames(): Pair<List<String>, ActionExecutionResult> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+        ) {
+            return emptyList<String>() to ActionExecutionResult(
+                success = false,
+                message = "Permissão Bluetooth necessária para listar fones, colunas e TVs pareados.",
+                requiresPermission = Manifest.permission.BLUETOOTH_CONNECT
+            )
+        }
+        return runCatching {
+            val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            val adapter = btManager?.adapter
+                ?: return emptyList<String>() to ActionExecutionResult(false, "Bluetooth não disponível neste dispositivo.")
+            if (!adapter.isEnabled) {
+                return emptyList<String>() to ActionExecutionResult(false, "O Bluetooth está desligado. Ative-o para ver os aparelhos pareados.")
+            }
+            @Suppress("MissingPermission")
+            val names = adapter.bondedDevices
+                ?.mapNotNull { it.name?.takeIf(String::isNotBlank) }
+                ?.distinct()
+                ?.sorted()
+                .orEmpty()
+            val msg = if (names.isEmpty()) {
+                "Nenhum aparelho Bluetooth pareado encontrado."
+            } else {
+                "Encontrados ${names.size} aparelho(s) Bluetooth pareado(s): ${names.joinToString(", ")}."
+            }
+            names to ActionExecutionResult(true, msg)
+        }.getOrElse {
+            emptyList<String>() to ActionExecutionResult(false, "Não foi possível ler os dispositivos Bluetooth pareados.")
+        }
+    }
+
+    override fun openSmartHomeAppOrFallback(preferredKeyword: String): ActionExecutionResult {
+        val kw = normalizeText(preferredKeyword)
+        val candidates = listOf(
+            "com.google.android.apps.chromecast.app" to "Google Home",
+            "com.samsung.android.oneconnect" to "SmartThings",
+            "com.lgeha.nuts" to "LG ThinQ",
+            "com.tuya.smart" to "Tuya Smart",
+            "com.amazon.dee.app" to "Amazon Alexa"
+        )
+        val ordered = if (kw.isNotBlank()) {
+            candidates.sortedByDescending { (pkg, name) ->
+                if (normalizeText(name).contains(kw) || pkg.contains(kw)) 1 else 0
+            }
+        } else {
+            candidates
+        }
+        val pm = context.packageManager
+        for ((pkg, label) in ordered) {
+            val intent = pm.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                return startSafely(intent, "Aplicação de casa inteligente $label aberta.", label)
+            }
+        }
+        return openCastSettings().let {
+            ActionExecutionResult(
+                it.success,
+                "Nenhuma app de casa inteligente (Google Home, SmartThings, LG ThinQ, Tuya ou Alexa) instalada. Abri as definições de transmissão/Bluetooth para ligar TVs, colunas ou fones."
+            )
+        }
     }
 
     override fun openCalendar(): ActionExecutionResult {

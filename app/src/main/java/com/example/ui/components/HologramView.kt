@@ -1,11 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,8 +8,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -36,9 +34,15 @@ import com.example.ui.theme.HoloSapphire
 import com.example.ui.theme.HoloViolet
 import com.example.voice.HologramPhase
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
+/**
+ * Lightweight, always-animated 3D-style holographic core built with
+ * LaunchedEffect + withFrameMillis so it NEVER freezes on 32-bit Android phones
+ * even when Battery Saver or Animator Duration Scale = 0 is enabled.
+ */
 @Composable
 fun HologramView(
     phase: HologramPhase,
@@ -47,41 +51,35 @@ fun HologramView(
     onTapCore: () -> Unit = {}
 ) {
     val primaryAccent = MaterialTheme.colorScheme.primary
-    val transition = rememberInfiniteTransition(label = "raphael_hologram")
 
-    val rotationSlow by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 16000, easing = LinearEasing)
-        ),
-        label = "rot_slow"
-    )
-    val rotationFast by transition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5200, easing = LinearEasing)
-        ),
-        label = "rot_fast"
-    )
-    val pulse by transition.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 1.10f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
-    val wavePhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing)
-        ),
-        label = "wave"
-    )
+    var rotationSlow by remember { mutableFloatStateOf(0f) }
+    var rotationFast by remember { mutableFloatStateOf(360f) }
+    var elapsedSec by remember { mutableFloatStateOf(0f) }
+
+    val speedFactor = when (phase) {
+        HologramPhase.IDLE -> 1.0f
+        HologramPhase.LISTENING -> 1.65f
+        HologramPhase.PROCESSING -> 2.8f
+        HologramPhase.SPEAKING -> 2.1f
+        HologramPhase.SUSPENDED -> 0.4f
+    }
+
+    LaunchedEffect(speedFactor) {
+        var lastFrameMs = -1L
+        while (true) {
+            withFrameMillis { frameMs ->
+                val dt = if (lastFrameMs < 0L) 0.016f else ((frameMs - lastFrameMs).coerceIn(1L, 80L)) / 1000f
+                lastFrameMs = frameMs
+                elapsedSec += dt * speedFactor
+                rotationSlow = (rotationSlow + dt * 26f * speedFactor) % 360f
+                rotationFast = (rotationFast - dt * 68f * speedFactor + 360f) % 360f
+            }
+        }
+    }
+
+    val dashEffect = remember {
+        PathEffect.dashPathEffect(floatArrayOf(18f, 12f, 6f, 12f), 0f)
+    }
 
     val phaseColor = when (phase) {
         HologramPhase.IDLE -> primaryAccent
@@ -94,14 +92,6 @@ fun HologramView(
         HologramPhase.SUSPENDED -> HoloCrimson
         HologramPhase.PROCESSING -> primaryAccent
         else -> HoloSapphire
-    }
-
-    val speedFactor = when (phase) {
-        HologramPhase.IDLE -> 1f
-        HologramPhase.LISTENING -> 1.45f
-        HologramPhase.PROCESSING -> 2.6f
-        HologramPhase.SPEAKING -> 1.9f
-        HologramPhase.SUSPENDED -> 0.35f
     }
 
     val statusDesc = when (phase) {
@@ -126,20 +116,23 @@ fun HologramView(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val minDim = size.minDimension
             val center = Offset(size.width / 2f, size.height / 2f)
+            val pulse = 0.92f + 0.08f * sin(elapsedSec * 3.1f)
+            val wavePhase = (elapsedSec * 2.4f) % (2f * PI).toFloat()
+
             val reactiveBoost = when (phase) {
                 HologramPhase.LISTENING -> audioLevel * 0.24f
-                HologramPhase.SPEAKING -> (0.12f + 0.14f * kotlin.math.abs(sin(wavePhase * 2f)))
+                HologramPhase.SPEAKING -> 0.12f + 0.14f * abs(sin(elapsedSec * 8f))
                 HologramPhase.PROCESSING -> 0.10f
-                else -> 0f
+                else -> 0.03f * sin(elapsedSec * 2f)
             }
-            val baseRadius = minDim * 0.24f * (pulse * 0.5f + 0.5f + reactiveBoost)
+            val baseRadius = minDim * 0.24f * (pulse + reactiveBoost)
 
-            // 1. Deep volumetric halo
+            // 1. Volumetric halo
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        phaseColor.copy(alpha = 0.38f),
-                        secondaryColor.copy(alpha = 0.15f),
+                        phaseColor.copy(alpha = 0.40f),
+                        secondaryColor.copy(alpha = 0.16f),
                         Color.Transparent
                     ),
                     center = center,
@@ -149,31 +142,32 @@ fun HologramView(
                 center = center
             )
 
-            // 2. Expanding sonar / vocal ripples during LISTENING or SPEAKING
-            if (phase == HologramPhase.LISTENING || phase == HologramPhase.SPEAKING) {
-                for (i in 0..2) {
-                    val progress = ((wavePhase / (2f * PI).toFloat()) + i / 3f) % 1f
-                    val ringRadius = baseRadius + progress * (minDim * 0.23f)
-                    val alpha = (1f - progress) * (if (phase == HologramPhase.SPEAKING) 0.55f else 0.42f + audioLevel * 0.35f)
-                    drawCircle(
-                        color = phaseColor.copy(alpha = alpha.coerceIn(0f, 0.8f)),
-                        radius = ringRadius,
-                        center = center,
-                        style = Stroke(width = (3.5f - progress * 2.2f).coerceAtLeast(1f))
-                    )
+            // 2. Expanding sonar / vocal ripples
+            val rippleCount = if (phase == HologramPhase.LISTENING || phase == HologramPhase.SPEAKING) 3 else 1
+            for (i in 0 until rippleCount) {
+                val progress = ((wavePhase / (2f * PI).toFloat()) + i / rippleCount.toFloat()) % 1f
+                val ringRadius = baseRadius + progress * (minDim * 0.22f)
+                val baseAlpha = when (phase) {
+                    HologramPhase.SPEAKING -> 0.58f
+                    HologramPhase.LISTENING -> 0.44f + audioLevel * 0.35f
+                    else -> 0.20f
                 }
+                val alpha = (1f - progress) * baseAlpha
+                drawCircle(
+                    color = phaseColor.copy(alpha = alpha.coerceIn(0f, 0.8f)),
+                    radius = ringRadius,
+                    center = center,
+                    style = Stroke(width = (3.4f - progress * 2.0f).coerceAtLeast(1f))
+                )
             }
 
-            // 3. Outer dashed HUD telemetry ring
-            rotate(degrees = rotationSlow * speedFactor, pivot = center) {
+            // 3. Outer dashed HUD telemetry ring (cached PathEffect for 32-bit smoothness)
+            rotate(degrees = rotationSlow, pivot = center) {
                 drawCircle(
-                    color = phaseColor.copy(alpha = 0.45f),
+                    color = phaseColor.copy(alpha = 0.48f),
                     radius = minDim * 0.41f,
                     center = center,
-                    style = Stroke(
-                        width = 2.2f,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f, 6f, 12f), 0f)
-                    )
+                    style = Stroke(width = 2.2f, pathEffect = dashEffect)
                 )
             }
 
@@ -183,34 +177,34 @@ fun HologramView(
                 center = center,
                 rx = orbitRadius,
                 ry = orbitRadius * 0.42f,
-                tiltDeg = (rotationSlow * speedFactor) % 360f,
-                color = phaseColor.copy(alpha = 0.72f),
+                tiltDeg = rotationSlow,
+                color = phaseColor.copy(alpha = 0.78f),
                 strokeWidth = 2.8f
             )
             drawTiltedOrbit(
                 center = center,
                 rx = orbitRadius * 0.94f,
                 ry = orbitRadius * 0.38f,
-                tiltDeg = (rotationFast * speedFactor + 60f) % 360f,
-                color = secondaryColor.copy(alpha = 0.65f),
+                tiltDeg = (rotationFast + 60f) % 360f,
+                color = secondaryColor.copy(alpha = 0.68f),
                 strokeWidth = 2.4f
             )
             drawTiltedOrbit(
                 center = center,
                 rx = orbitRadius * 0.86f,
                 ry = orbitRadius * 0.52f,
-                tiltDeg = (rotationSlow * 0.7f * speedFactor + 125f) % 360f,
-                color = Color.White.copy(alpha = 0.35f),
+                tiltDeg = (rotationSlow * 0.7f + 125f) % 360f,
+                color = Color.White.copy(alpha = 0.38f),
                 strokeWidth = 1.6f
             )
 
-            // 5. Spherical 3D wireframe latitude/longitude arcs inside core
+            // 5. Spherical 3D core
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         Color.White.copy(alpha = 0.92f),
-                        phaseColor.copy(alpha = 0.85f),
-                        secondaryColor.copy(alpha = 0.55f),
+                        phaseColor.copy(alpha = 0.86f),
+                        secondaryColor.copy(alpha = 0.58f),
                         Color.Transparent
                     ),
                     center = Offset(center.x - baseRadius * 0.22f, center.y - baseRadius * 0.22f),
@@ -220,14 +214,14 @@ fun HologramView(
                 center = center
             )
 
-            // Meridians giving 3D sphere illusion
+            // Meridians giving 3D rotating sphere illusion
             for (m in 0..2) {
-                val angle = (rotationSlow * 0.5f + m * 60f) % 180f
+                val angle = (rotationSlow * 0.85f + m * 60f) % 180f
                 val squeeze = cos(Math.toRadians(angle.toDouble())).toFloat()
                 drawOval(
-                    color = Color.White.copy(alpha = 0.28f),
-                    topLeft = Offset(center.x - baseRadius * kotlin.math.abs(squeeze), center.y - baseRadius),
-                    size = Size(baseRadius * 2f * kotlin.math.abs(squeeze).coerceAtLeast(0.08f), baseRadius * 2f),
+                    color = Color.White.copy(alpha = 0.30f),
+                    topLeft = Offset(center.x - baseRadius * abs(squeeze), center.y - baseRadius),
+                    size = Size(baseRadius * 2f * abs(squeeze).coerceAtLeast(0.08f), baseRadius * 2f),
                     style = Stroke(width = 1.4f)
                 )
             }
@@ -239,15 +233,15 @@ fun HologramView(
             )
 
             // 6. Luminous orbiting particles
-            val particleCount = if (phase == HologramPhase.PROCESSING) 18 else 12
+            val particleCount = if (phase == HologramPhase.PROCESSING) 14 else 10
             for (i in 0 until particleCount) {
-                val theta = Math.toRadians((rotationSlow * speedFactor + i * (360.0 / particleCount)))
+                val theta = Math.toRadians((rotationSlow * 1.15f + i * (360.0 / particleCount)))
                 val orbitDist = minDim * (0.31f + (i % 3) * 0.055f)
                 val px = center.x + (cos(theta) * orbitDist).toFloat()
                 val py = center.y + (sin(theta) * orbitDist * (0.65f + (i % 2) * 0.35f)).toFloat()
-                val dotRadius = if (i % 3 == 0) 4.8f else 2.8f
+                val dotRadius = if (i % 3 == 0) 4.6f else 2.6f
                 drawCircle(
-                    color = if (i % 2 == 0) phaseColor else Color.White.copy(alpha = 0.85f),
+                    color = if (i % 2 == 0) phaseColor else Color.White.copy(alpha = 0.88f),
                     radius = dotRadius,
                     center = Offset(px, py)
                 )

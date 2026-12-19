@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Directions
@@ -38,10 +39,12 @@ import androidx.compose.material.icons.filled.MovieCreation
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -65,9 +68,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
@@ -76,6 +81,7 @@ import com.example.ai.RaphaelAgent
 import com.example.ai.ResearchSource
 import com.example.data.CreationItemEntity
 import com.example.maps.MapPlaceResult
+import com.example.system.RaphaelToolbox
 import com.example.ui.theme.AbyssalVoid
 import com.example.ui.theme.DeepSpaceSurface
 import com.example.ui.theme.ElevatedHoloSurface
@@ -85,6 +91,7 @@ import com.example.ui.theme.HoloPanelBorder
 
 enum class StudioSection(val label: String) {
     CRIACAO("Criação"),
+    FERRAMENTAS("30+ Ferramentas"),
     AGENTES("Agentes"),
     PESQUISA("Pesquisa"),
     MAPAS("Mapas")
@@ -95,6 +102,7 @@ fun StudioScreen(
     creations: List<CreationItemEntity>,
     researchResults: List<ResearchSource>,
     researchSummary: String,
+    researchReferenceImage: String? = null,
     mapResults: List<MapPlaceResult>,
     isBusy: Boolean,
     onRunAgentPrompt: (String, RaphaelAgent) -> Unit,
@@ -104,6 +112,23 @@ fun StudioScreen(
     onSearchMapPlaces: (String) -> Unit,
     onOpenMapCoordinates: (Double, Double, String) -> Unit,
     onNavigateToDestination: (String) -> Unit,
+    onExportPdf: (String, String) -> Unit,
+    onToggleFlashlight: () -> Unit,
+    onVolumeUp: () -> Unit,
+    onVolumeDown: () -> Unit,
+    onToggleMute: (Boolean) -> Unit,
+    onOpenCast: () -> Unit,
+    onCheckBluetooth: () -> Unit,
+    onOpenSmartHome: () -> Unit,
+    onOpenSite: (String) -> Unit,
+    onOpenWhatsApp: (String, String) -> Unit,
+    onComposeEmail: (String, String, String) -> Unit,
+    onOpenBatterySettings: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
+    onExportMemoriesBackup: () -> Unit,
+    onClearCache: () -> Unit,
+    onTriggerBriefing: () -> Unit,
+    onSpeakText: (String) -> Unit,
     onJumpToChat: () -> Unit
 ) {
     var section by remember { mutableStateOf(StudioSection.CRIACAO) }
@@ -173,7 +198,30 @@ fun StudioScreen(
                 isBusy = isBusy,
                 onRunAgentPrompt = onRunAgentPrompt,
                 onAnalyzePhoto = onAnalyzePhoto,
-                onDeleteCreation = onDeleteCreation
+                onDeleteCreation = onDeleteCreation,
+                onExportPdf = onExportPdf
+            )
+
+            StudioSection.FERRAMENTAS -> ToolsSubView(
+                onRunAgentPrompt = onRunAgentPrompt,
+                onJumpToChat = onJumpToChat,
+                onToggleFlashlight = onToggleFlashlight,
+                onVolumeUp = onVolumeUp,
+                onVolumeDown = onVolumeDown,
+                onToggleMute = onToggleMute,
+                onOpenCast = onOpenCast,
+                onCheckBluetooth = onCheckBluetooth,
+                onOpenSmartHome = onOpenSmartHome,
+                onOpenSite = onOpenSite,
+                onOpenWhatsApp = onOpenWhatsApp,
+                onComposeEmail = onComposeEmail,
+                onOpenBatterySettings = onOpenBatterySettings,
+                onOpenNotificationSettings = onOpenNotificationSettings,
+                onExportPdf = onExportPdf,
+                onExportMemoriesBackup = onExportMemoriesBackup,
+                onClearCache = onClearCache,
+                onTriggerBriefing = onTriggerBriefing,
+                onSpeakText = onSpeakText
             )
 
             StudioSection.AGENTES -> AgentsSubView(
@@ -187,6 +235,7 @@ fun StudioScreen(
             StudioSection.PESQUISA -> ResearchSubView(
                 results = researchResults,
                 summary = researchSummary,
+                referenceImageUrl = researchReferenceImage,
                 isBusy = isBusy,
                 onSearch = onRunWebResearch
             )
@@ -208,8 +257,11 @@ private fun CreationSubView(
     isBusy: Boolean,
     onRunAgentPrompt: (String, RaphaelAgent) -> Unit,
     onAnalyzePhoto: (Uri, String) -> Unit,
-    onDeleteCreation: (CreationItemEntity) -> Unit
+    onDeleteCreation: (CreationItemEntity) -> Unit,
+    onExportPdf: (String, String) -> Unit
 ) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     var mode by remember { mutableStateOf("IMAGEM") }
     var prompt by remember { mutableStateOf("") }
     val photoPicker = rememberLauncherForActivityResult(
@@ -240,9 +292,9 @@ private fun CreationSubView(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val tools = listOf(
                             "IMAGEM" to "Imagem Real",
-                            "VIDEO" to "Roteiro Vídeo",
+                            "VIDEO" to "Roteiro + Storyboard",
                             "MUSICA" to "Música/Letra",
-                            "DOCUMENTO" to "Documento"
+                            "DOCUMENTO" to "Documento PDF"
                         )
                         items(tools) { (key, label) ->
                             FilterChip(
@@ -383,6 +435,21 @@ private fun CreationSubView(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            IconButton(onClick = { clipboard.setText(AnnotatedString(item.content)) }) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copiar criação", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { RaphaelToolbox.shareText(context, item.prompt, item.content) }) {
+                                Icon(Icons.Default.Share, contentDescription = "Partilhar criação", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onExportPdf(item.prompt, item.content) }) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = "Exportar PDF", tint = HoloAmber, modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -490,6 +557,7 @@ private fun AgentsSubView(
 private fun ResearchSubView(
     results: List<ResearchSource>,
     summary: String,
+    referenceImageUrl: String? = null,
     isBusy: Boolean,
     onSearch: (String) -> Unit
 ) {
@@ -527,7 +595,7 @@ private fun ResearchSubView(
             }
         }
 
-        if (summary.isNotBlank()) {
+        if (summary.isNotBlank() || !referenceImageUrl.isNullOrBlank()) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
@@ -536,12 +604,39 @@ private fun ResearchSubView(
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
-                            text = "SÍNTESE DO AGENTE DE PESQUISA",
+                            text = "SÍNTESE & IMAGEM DE REFERÊNCIA",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(text = summary, style = MaterialTheme.typography.bodyLarge)
+                        if (!referenceImageUrl.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            SubcomposeAsyncImage(
+                                model = referenceImageUrl,
+                                contentDescription = "Imagem de referência da pesquisa",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(190.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
+                                loading = {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize().background(DeepSpaceSurface),
+                                        contentAlignment = Alignment.Center
+                                    ) { CircularProgressIndicator() }
+                                },
+                                error = {
+                                    Text(
+                                        text = "Não foi possível carregar a imagem de referência.",
+                                        color = HoloAmber,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            )
+                        }
+                        if (summary.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(text = summary, style = MaterialTheme.typography.bodyLarge)
+                        }
                     }
                 }
             }
@@ -551,7 +646,7 @@ private fun ResearchSubView(
             item {
                 EmptyHoloPlaceholder(
                     icon = Icons.Default.Public,
-                    message = "Introduza um tema para consultar fontes online reais (Wikipedia & DuckDuckGo) e gerar uma análise comparativa."
+                    message = "Introduza um tema para consultar fontes online reais (Wikipedia & DuckDuckGo) com imagem de referência automática."
                 )
             }
         } else {
@@ -565,6 +660,24 @@ private fun ResearchSubView(
                         modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (!src.imageUrl.isNullOrBlank()) {
+                            SubcomposeAsyncImage(
+                                model = src.imageUrl,
+                                contentDescription = "Miniatura de ${src.title}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(10.dp)),
+                                loading = {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize().background(DeepSpaceSurface),
+                                        contentAlignment = Alignment.Center
+                                    ) { CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp) }
+                                },
+                                error = {}
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(text = src.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.height(4.dp))

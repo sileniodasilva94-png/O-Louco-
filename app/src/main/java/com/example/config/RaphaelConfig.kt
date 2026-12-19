@@ -51,6 +51,7 @@ data class RaphaelSettings(
     val hologramPalette: HologramThemePalette = HologramThemePalette.CYAN_CORE,
     val confirmSensitiveActions: Boolean = true,
     val autoSpeakResponses: Boolean = true,
+    val roboticVoiceEnabled: Boolean = true,
     val voiceCaptureMode: VoiceCaptureMode = VoiceCaptureMode.INDEPENDENT_AUDIO,
     val hideInstallSetupBanner: Boolean = false
 )
@@ -76,6 +77,7 @@ class RaphaelConfig(private val context: Context) {
         val HOLOGRAM_PALETTE = stringPreferencesKey("hologram_palette")
         val CONFIRM_SENSITIVE = booleanPreferencesKey("confirm_sensitive_actions")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_responses")
+        val ROBOTIC_VOICE = booleanPreferencesKey("robotic_voice_enabled")
         val VOICE_CAPTURE_MODE = stringPreferencesKey("voice_capture_mode")
         val HIDE_INSTALL_SETUP_BANNER = booleanPreferencesKey("hide_install_setup_banner")
     }
@@ -109,6 +111,7 @@ class RaphaelConfig(private val context: Context) {
                 .getOrDefault(HologramThemePalette.CYAN_CORE),
             confirmSensitiveActions = prefs[Keys.CONFIRM_SENSITIVE] ?: true,
             autoSpeakResponses = prefs[Keys.AUTO_SPEAK] ?: true,
+            roboticVoiceEnabled = prefs[Keys.ROBOTIC_VOICE] ?: true,
             voiceCaptureMode = runCatching { VoiceCaptureMode.valueOf(captureModeName) }
                 .getOrDefault(VoiceCaptureMode.INDEPENDENT_AUDIO),
             hideInstallSetupBanner = prefs[Keys.HIDE_INSTALL_SETUP_BANNER] ?: false
@@ -141,6 +144,7 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.HOLOGRAM_PALETTE] = updated.hologramPalette.name
             prefs[Keys.CONFIRM_SENSITIVE] = updated.confirmSensitiveActions
             prefs[Keys.AUTO_SPEAK] = updated.autoSpeakResponses
+            prefs[Keys.ROBOTIC_VOICE] = updated.roboticVoiceEnabled
             prefs[Keys.VOICE_CAPTURE_MODE] = updated.voiceCaptureMode.name
             prefs[Keys.HIDE_INSTALL_SETUP_BANNER] = updated.hideInstallSetupBanner
         }

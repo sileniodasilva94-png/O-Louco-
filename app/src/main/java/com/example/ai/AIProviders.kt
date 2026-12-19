@@ -133,7 +133,12 @@ class FirebaseGeminiProvider(private val context: Context) : AiProvider {
         )
     }
 
+    fun isAvailable(): Boolean = isFirebaseReady(context)
+
     suspend fun transcribeAudioWav(wavBytes: ByteArray, settings: RaphaelSettings): AiTextResult {
+        if (!isAvailable()) {
+            return AiTextResult(false, "", displayName, errorMessage = "Firebase não inicializado nesta compilação.")
+        }
         if (wavBytes.size <= 44) {
             return AiTextResult(false, "", displayName, errorMessage = "Áudio vazio.")
         }

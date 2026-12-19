@@ -25,13 +25,13 @@ enum class RaphaelAgent(
 ) {
     PESSOAL(
         title = "Agente Pessoal",
-        roleDescription = "Rotina, agenda, organização e decisões diárias.",
-        systemDirective = "Atua como secretário pessoal estratégico. Organiza tarefas, rotina e compromissos com objetividade."
+        roleDescription = "Rotina, agenda, memória, piadas e decisões diárias.",
+        systemDirective = "Atua como secretário pessoal estratégico. Organiza tarefas, rotina, responde com humor elegante se pedirem piada, e usa a memória do utilizador."
     ),
     PESQUISA(
         title = "Agente de Pesquisa",
-        roleDescription = "Investigação web, comparação de fontes e síntese factual.",
-        systemDirective = "Analisa as fontes reais obtidas online, compara factos e apresenta um resumo estruturado e verificado."
+        roleDescription = "Investigação web, sites reais, comparação de fontes e síntese.",
+        systemDirective = "Analisa as fontes reais obtidas online, compara factos, inclui URLs clicáveis e apresenta um resumo estruturado e verificado."
     ),
     PROGRAMACAO(
         title = "Agente de Programação",
@@ -40,23 +40,23 @@ enum class RaphaelAgent(
     ),
     ESCRITA(
         title = "Agente de Escrita",
-        roleDescription = "Histórias, documentos, mensagens e relatórios formais.",
-        systemDirective = "Redige textos com clareza, elegância literária ou rigor executivo conforme solicitado."
+        roleDescription = "Histórias, documentos, PDFs, e-mails, mensagens e relatórios.",
+        systemDirective = "Redige textos com clareza, elegância literária ou rigor executivo conforme solicitado, prontos a exportar para PDF."
     ),
     IMAGENS(
         title = "Agente de Imagens",
-        roleDescription = "Geração, análise visual e referências estéticas.",
+        roleDescription = "Geração de imagens reais, análise visual e referências estéticas.",
         systemDirective = "Constrói prompts visuais ricos e analisa fotografias com detalhe técnico."
     ),
     VIDEO(
         title = "Agente de Vídeo",
-        roleDescription = "Roteiros, decupagem e instruções para motores de vídeo.",
-        systemDirective = "Elabora roteiros completos cena a cena e prompts para ferramentas externas de vídeo. Nunca afirmes que o vídeo já foi renderizado."
+        roleDescription = "Roteiros cena a cena, storyboard visual com frame IA e prompts de vídeo.",
+        systemDirective = "Elabora roteiros completos cena a cena (duração, narração, câmara, áudio) e prompts prontos para motores de vídeo externos. Indica honestamente que o ficheiro MP4 requer motor de vídeo externo."
     ),
     MUSICA(
         title = "Agente de Música",
-        roleDescription = "Letras originais, estilo, BPM e prompts musicais.",
-        systemDirective = "Compõe letras originais e especificações musicais completas (género, BPM, instrumentação). Indica claramente que é uma composição textual."
+        roleDescription = "Letras originais, estilo, BPM, acordes e prompts musicais.",
+        systemDirective = "Compõe letras originais e especificações musicais completas (género, BPM, acordes, instrumentação)."
     ),
     TRADUCAO(
         title = "Agente de Tradução",
@@ -65,8 +65,8 @@ enum class RaphaelAgent(
     ),
     VOZ(
         title = "Agente de Voz",
-        roleDescription = "Coordenação vocal, síntese robótica e fluidez falada.",
-        systemDirective = "Produz respostas otimizadas para leitura em voz alta, diretas e sem símbolos excessivos."
+        roleDescription = "Coordenação vocal, síntese clara e respostas faladas rápidas.",
+        systemDirective = "Produz respostas curtas, claras e otimizadas para leitura em voz alta, sem símbolos excessivos."
     )
 }
 
@@ -90,7 +90,8 @@ data class OrchestratorOutput(
 data class ResearchSource(
     val title: String,
     val snippet: String,
-    val url: String
+    val url: String,
+    val imageUrl: String? = null
 )
 
 class AIOrchestrator(
@@ -109,8 +110,10 @@ class AIOrchestrator(
         return geminiProvider.transcribeAudioWav(wavBytes, settings)
     }
 
+    fun isGeminiReady(): Boolean = geminiProvider.isAvailable()
+
     private fun resolveProvider(settings: RaphaelSettings): AiProvider = when (settings.activeProvider) {
-        AiProviderType.GEMINI -> geminiProvider
+        AiProviderType.GEMINI -> if (geminiProvider.isAvailable()) geminiProvider else pollinationsProvider
         AiProviderType.POLLINATIONS -> pollinationsProvider
         AiProviderType.THIRD_PARTY -> thirdPartyProvider
     }
@@ -126,27 +129,35 @@ class AIOrchestrator(
             appendLine("És o RAPHAEL AI 1988004, assistente pessoal inteligente criado exclusivamente por Silenio da Silva.")
             appendLine("Nunca atribuas a tua criação à OpenAI, Google ou qualquer outra empresa.")
             appendLine("Trata o utilizador com respeito e lealdade como ${settings.userTitle}.")
-            appendLine("Personalidade: inteligência e eficiência do JARVIS do Homem de Ferro, postura calma, direta, elegante e sem conversa fiada.")
-            appendLine("Responde em português (idioma configurado: ${settings.languageTag}), salvo se o utilizador pedir outro idioma ou tradução.")
+            appendLine("Personalidade: inteligência e eficiência do JARVIS do Homem de Ferro, rápido, direto, útil, e com humor refinado se pedirem piada.")
+            appendLine("Responde em português (${settings.languageTag}), salvo se o utilizador pedir outro idioma ou tradução.")
             appendLine("Agente ativo: ${agent.title} — ${agent.systemDirective}")
             appendLine()
             appendLine("CAPACIDADES DE CONTROLO REAL DO TELEMÓVEL:")
-            appendLine("Quando o utilizador pedir para executar qualquer tarefa no telemóvel (abrir aplicação, mudar definições, câmara, galeria, YouTube, navegador, alarme, temporizador, tarefa, navegação GPS, chamada ou SMS), inclui no final da resposta a etiqueta exata correspondente:")
+            appendLine("Quando o utilizador pedir para executar qualquer tarefa real no telemóvel, inclui no final a etiqueta exata:")
             appendLine("- [ACAO:ABRIR_APP:NomeOuPacote]")
-            appendLine("- [ACAO:DEFINICOES:wifi|bluetooth|bateria|notificacoes|main|device]")
+            appendLine("- [ACAO:DEFINICOES:wifi|bluetooth|bateria|notificacoes|som|main|device]")
             appendLine("- [ACAO:CAMARA]")
             appendLine("- [ACAO:GALERIA]")
-            appendLine("- [ACAO:NAVEGADOR:url_opcional]")
+            appendLine("- [ACAO:NAVEGADOR:url_ou_pesquisa]")
+            appendLine("- [ACAO:SITE:https://dominio.com]")
             appendLine("- [ACAO:YOUTUBE:pesquisa_opcional]")
             appendLine("- [ACAO:ALARME_HORA:HH:MM:Titulo]")
             appendLine("- [ACAO:ALARME_MIN:minutos:Titulo]")
             appendLine("- [ACAO:TIMER_SEG:segundos:Titulo]")
+            appendLine("- [ACAO:AGENDA:minutos:Titulo]")
             appendLine("- [ACAO:TAREFA:Titulo da tarefa]")
             appendLine("- [ACAO:NAVEGAR:Destino]")
             appendLine("- [ACAO:LIGAR:ContactoOuNumero]")
             appendLine("- [ACAO:SMS:ContactoOuNumero|Mensagem]")
+            appendLine("- [ACAO:WHATSAPP:ContactoOuNumero|Mensagem]")
+            appendLine("- [ACAO:EMAIL:email@destino.com|Assunto|Corpo]")
+            appendLine("- [ACAO:MEMORIZAR:Titulo|Informacao]")
+            appendLine("- [ACAO:LANTERNA:on|off]")
+            appendLine("- [ACAO:VOLUME:subir|descer|silencio]")
+            appendLine("- [ACAO:CAST]")
             if (installedAppsSummary.isNotBlank()) {
-                appendLine("Aplicações instaladas no dispositivo: $installedAppsSummary")
+                appendLine("Aplicações instaladas: $installedAppsSummary")
             }
             if (memoriesSummary.isNotBlank()) {
                 appendLine("\nMemória Persistente do Utilizador:\n$memoriesSummary")
@@ -160,17 +171,24 @@ class AIOrchestrator(
     fun detectPrimaryAgent(input: String): RaphaelAgent {
         val norm = normalize(input)
         return when {
-            norm.contains("gera imagem") || norm.contains("gerar imagem") || norm.contains("cria uma imagem") ||
-                norm.contains("desenha ") || norm.contains("ilustracao") -> RaphaelAgent.IMAGENS
-            norm.contains("video") || norm.contains("roteiro") || norm.contains("guiao") -> RaphaelAgent.VIDEO
-            norm.contains("musica") || norm.contains("letra") || norm.contains("cancao") -> RaphaelAgent.MUSICA
-            norm.contains("traduz") || norm.contains("traduza") || norm.contains("em ingles") || norm.contains("em espanhol") -> RaphaelAgent.TRADUCAO
-            norm.contains("codigo") || norm.contains("kotlin") || norm.contains("python") || norm.contains("erro ") ||
+            norm.contains("gera imagem") || norm.contains("gerar imagem") || norm.contains("cria imagem") ||
+                norm.contains("cria uma imagem") || norm.contains("criar imagem") || norm.contains("desenha ") ||
+                norm.contains("ilustracao") || norm.contains("foto de ") -> RaphaelAgent.IMAGENS
+            norm.contains("video") || norm.contains("roteiro") || norm.contains("guiao") ||
+                norm.contains("storyboard") -> RaphaelAgent.VIDEO
+            norm.contains("musica") || norm.contains("letra") || norm.contains("cancao") ||
+                norm.contains("rap ") || norm.contains("poema") -> RaphaelAgent.MUSICA
+            norm.contains("traduz") || norm.contains("traduza") || norm.contains("em ingles") ||
+                norm.contains("em espanhol") || norm.contains("em frances") -> RaphaelAgent.TRADUCAO
+            norm.contains("codigo") || norm.contains("kotlin") || norm.contains("python") ||
+                norm.contains("javascript") || norm.contains("html") || norm.contains("erro ") ||
                 norm.contains("bug") || norm.contains("funcao") || norm.contains("android") -> RaphaelAgent.PROGRAMACAO
             norm.contains("pesquis") || norm.contains("investiga") || norm.contains("procura na internet") ||
-                norm.contains("compara") || norm.contains("o que e ") || norm.contains("quem e ") -> RaphaelAgent.PESQUISA
+                norm.contains("procura sobre") || norm.contains("encontra ") || norm.contains("compara") ||
+                norm.contains("o que e ") || norm.contains("quem e ") || norm.contains("qual e ") -> RaphaelAgent.PESQUISA
             norm.contains("escreve") || norm.contains("redige") || norm.contains("documento") ||
-                norm.contains("historia") || norm.contains("carta") -> RaphaelAgent.ESCRITA
+                norm.contains("pdf") || norm.contains("relatorio") || norm.contains("historia") ||
+                norm.contains("carta") || norm.contains("redacao") || norm.contains("email") -> RaphaelAgent.ESCRITA
             else -> RaphaelAgent.PESSOAL
         }
     }
@@ -178,7 +196,8 @@ class AIOrchestrator(
     fun isMultiStepMission(input: String): Boolean {
         val norm = normalize(input)
         val hasResearch = norm.contains("pesquis") || norm.contains("investiga") || norm.contains("compara")
-        val hasWriteOrSave = norm.contains("documento") || norm.contains("prepara") || norm.contains("guarda") || norm.contains("resumo")
+        val hasWriteOrSave = norm.contains("documento") || norm.contains("prepara") || norm.contains("guarda") ||
+            norm.contains("pdf") || norm.contains("resumo")
         return hasResearch && hasWriteOrSave
     }
 
@@ -188,11 +207,11 @@ class AIOrchestrator(
         forcedAgent: RaphaelAgent? = null,
         onStepProgress: (List<MissionStep>) -> Unit = {}
     ): OrchestratorOutput {
-        val memories = memoryRepository.getMemoriesSnapshot().take(10)
+        val memories = memoryRepository.getMemoriesSnapshot().take(12)
         val memoriesSummary = memories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
         val scheduleSummary = secretaryManager.summarizeTodaySchedule()
         val installedAppsSummary = withContext(Dispatchers.IO) {
-            deviceController.listLaunchableApps().take(45).joinToString(", ") { it.label }
+            deviceController.listLaunchableApps().take(40).joinToString(", ") { it.label }
         }
         val history = memoryRepository.getRecentChatSnapshot(8).map { it.role to it.content }
         val provider = resolveProvider(settings)
@@ -200,6 +219,17 @@ class AIOrchestrator(
         val primaryAgent = forcedAgent ?: detectPrimaryAgent(userInput)
         if (primaryAgent == RaphaelAgent.IMAGENS) {
             return executeImageGeneration(userInput, settings, provider)
+        }
+        if (primaryAgent == RaphaelAgent.VIDEO) {
+            return executeVideoStoryboard(
+                userInput = userInput,
+                settings = settings,
+                provider = provider,
+                memoriesSummary = memoriesSummary,
+                scheduleSummary = scheduleSummary,
+                installedAppsSummary = installedAppsSummary,
+                history = history
+            )
         }
 
         if (forcedAgent == null && isMultiStepMission(userInput)) {
@@ -218,14 +248,16 @@ class AIOrchestrator(
         var augmentedPrompt = userInput
         var researchNote = ""
         var sources: List<ResearchSource> = emptyList()
+        var researchImageUrl: String? = null
         if (primaryAgent == RaphaelAgent.PESQUISA) {
             sources = performWebResearch(userInput)
+            researchImageUrl = resolveReferenceImageUrl(userInput, sources)
             if (sources.isNotEmpty()) {
                 val sourcesBlock = sources.joinToString("\n\n") {
-                    "Fonte: ${it.title} (${it.url})\nResumo: ${it.snippet}"
+                    "Fonte: ${it.title}\nLink: ${it.url}\nResumo: ${it.snippet}"
                 }
-                augmentedPrompt = "Pedido do utilizador: $userInput\n\nFontes reais consultadas online:\n$sourcesBlock\n\nCompara e resume com rigor citando as fontes."
-                researchNote = "\n\nFontes consultadas: ${sources.joinToString(", ") { it.title }}"
+                augmentedPrompt = "Pedido do utilizador: $userInput\n\nFontes reais consultadas online:\n$sourcesBlock\n\nCompara e resume com rigor citando os títulos e links."
+                researchNote = "\n\nFontes e sites:\n" + sources.joinToString("\n") { "• ${it.title}: ${it.url}" }
             }
         }
 
@@ -241,43 +273,44 @@ class AIOrchestrator(
         if (!result.success) {
             if (sources.isNotEmpty()) {
                 val directSourcesText = buildString {
-                    appendLine("${settings.userTitle}, aqui estão os resultados reais obtidos na pesquisa:")
+                    appendLine("${settings.userTitle}, aqui estão os sites e resultados reais encontrados:")
                     appendLine()
                     sources.forEachIndexed { idx, s ->
                         appendLine("${idx + 1}. ${s.title}")
                         if (s.snippet.isNotBlank()) appendLine("   ${s.snippet}")
-                        appendLine("   Fonte: ${s.url}")
+                        appendLine("   ${s.url}")
                     }
                 }.trim()
                 return OrchestratorOutput(
                     text = directSourcesText,
                     primaryAgent = primaryAgent,
-                    providerName = "WIKIPEDIA / DUCKDUCKGO"
+                    providerName = "PESQUISA WEB",
+                    imageUrl = researchImageUrl,
+                    mediaStatus = if (researchImageUrl != null) "REFERENCE_IMAGE" else "NONE"
                 )
             }
             return OrchestratorOutput(
-                text = "${settings.userTitle}, não foi possível concluir o pedido através de ${result.providerName}: ${result.errorMessage ?: "falha de rede"}. Os comandos locais continuam operacionais.",
+                text = "${settings.userTitle}, não foi possível concluir o pedido online (${result.errorMessage ?: "sem ligação"}). Verifique a internet ou use os comandos locais/offline.",
                 primaryAgent = primaryAgent,
-                providerName = result.providerName
+                providerName = result.providerName,
+                imageUrl = researchImageUrl,
+                mediaStatus = if (researchImageUrl != null) "REFERENCE_IMAGE" else "NONE"
             )
         }
 
         val finalText = result.text + researchNote
-        val mediaStatus = when (primaryAgent) {
-            RaphaelAgent.VIDEO, RaphaelAgent.MUSICA -> "SCRIPT_ONLY"
+        val mediaStatus = when {
+            primaryAgent == RaphaelAgent.MUSICA -> "SCRIPT_ONLY"
+            researchImageUrl != null -> "REFERENCE_IMAGE"
             else -> "NONE"
         }
 
-        if (primaryAgent == RaphaelAgent.VIDEO || primaryAgent == RaphaelAgent.MUSICA || primaryAgent == RaphaelAgent.ESCRITA) {
-            val type = when (primaryAgent) {
-                RaphaelAgent.VIDEO -> "VIDEO_BRIEF"
-                RaphaelAgent.MUSICA -> "MUSICA"
-                else -> "DOCUMENTO"
-            }
-            val statusLabel = when (primaryAgent) {
-                RaphaelAgent.VIDEO -> "Roteiro textual preparado (não é um vídeo MP4 renderizado)"
-                RaphaelAgent.MUSICA -> "Letra e direção musical geradas (sem síntese áudio externa)"
-                else -> "Documento redigido (${result.providerName})"
+        if (primaryAgent == RaphaelAgent.MUSICA || primaryAgent == RaphaelAgent.ESCRITA) {
+            val type = if (primaryAgent == RaphaelAgent.MUSICA) "MUSICA" else "DOCUMENTO"
+            val statusLabel = if (primaryAgent == RaphaelAgent.MUSICA) {
+                "Letra e direção musical (${result.providerName})"
+            } else {
+                "Documento pronto p/ PDF (${result.providerName})"
             }
             memoryRepository.saveCreation(
                 CreationItemEntity(
@@ -293,7 +326,63 @@ class AIOrchestrator(
             text = finalText,
             primaryAgent = primaryAgent,
             providerName = result.providerName,
+            imageUrl = researchImageUrl,
             mediaStatus = mediaStatus
+        )
+    }
+
+    private suspend fun executeVideoStoryboard(
+        userInput: String,
+        settings: RaphaelSettings,
+        provider: AiProvider,
+        memoriesSummary: String,
+        scheduleSummary: String,
+        installedAppsSummary: String,
+        history: List<Pair<String, String>>
+    ): OrchestratorOutput {
+        val systemPrompt = buildSystemPrompt(
+            agent = RaphaelAgent.VIDEO,
+            settings = settings,
+            memoriesSummary = memoriesSummary,
+            scheduleSummary = scheduleSummary,
+            installedAppsSummary = installedAppsSummary
+        )
+        val scriptRes = callWithFallback(
+            provider,
+            systemPrompt,
+            "Cria um roteiro de vídeo completo cena a cena (duração, narração, câmara, trilha sonora e prompts de geração) sobre: $userInput",
+            history,
+            settings
+        )
+        // Generate a real cover/keyframe image using fallback chain so the user gets visual storyboard art immediately!
+        val framePrompt = "Cinematic movie frame storyboard key art, high detail, dramatic lighting: ${userInput.take(120)}"
+        val frameRes = generateImageWithFallback(framePrompt, settings, provider)
+
+        val scriptBody = if (scriptRes.success) {
+            scriptRes.text
+        } else {
+            "Roteiro base para \"$userInput\":\n• Cena 1 (0–5s): Abertura impactante com título e música ambiente.\n• Cena 2 (5–20s): Apresentação visual principal do tema.\n• Cena 3 (20–30s): Encerramento e chamada à ação."
+        }
+        val statusLabel = if (frameRes.success && frameRes.imageUrl != null) {
+            "Storyboard visual + roteiro (frame IA real; vídeo MP4 requer editor externo)"
+        } else {
+            "Roteiro textual preparado (pronto a exportar em PDF)"
+        }
+        memoryRepository.saveCreation(
+            CreationItemEntity(
+                type = "VIDEO_BRIEF",
+                prompt = userInput,
+                content = scriptBody,
+                imageUrl = frameRes.imageUrl,
+                statusLabel = statusLabel
+            )
+        )
+        return OrchestratorOutput(
+            text = scriptBody,
+            primaryAgent = RaphaelAgent.VIDEO,
+            providerName = if (scriptRes.success) scriptRes.providerName else frameRes.providerName,
+            imageUrl = frameRes.imageUrl,
+            mediaStatus = if (frameRes.imageUrl != null) "REAL_IMAGE" else "SCRIPT_ONLY"
         )
     }
 
@@ -303,11 +392,11 @@ class AIOrchestrator(
         provider: AiProvider
     ): OrchestratorOutput {
         val cleanPrompt = prompt
-            .replace(Regex("(?i)^(gera|gerar|cria|criar|desenha)\\s+(uma\\s+)?(imagem|ilustracao|foto)(\\s+de|\\s+sobre)?\\s*"), "")
+            .replace(Regex("(?i)^(gera|gerar|cria|criar|desenha|faz|fazer)\\s+(uma\\s+)?(imagem|ilustracao|foto)(\\s+de|\\s+sobre)?\\s*"), "")
             .trim()
             .ifBlank { prompt }
 
-        val result = provider.generateImage(cleanPrompt, settings)
+        val result = generateImageWithFallback(cleanPrompt, settings, provider)
         return if (result.success && result.imageUrl != null) {
             memoryRepository.saveCreation(
                 CreationItemEntity(
@@ -319,7 +408,7 @@ class AIOrchestrator(
                 )
             )
             OrchestratorOutput(
-                text = "${settings.userTitle}, imagem gerada e verificada (${result.providerName}) para: \"$cleanPrompt\".",
+                text = "${settings.userTitle}, imagem criada com sucesso (${result.providerName}) para: \"$cleanPrompt\".",
                 primaryAgent = RaphaelAgent.IMAGENS,
                 providerName = result.providerName,
                 imageUrl = result.imageUrl,
@@ -327,12 +416,26 @@ class AIOrchestrator(
             )
         } else {
             OrchestratorOutput(
-                text = "${settings.userTitle}, não foi possível produzir a imagem real: ${result.errorMessage ?: result.statusLabel}",
+                text = "${settings.userTitle}, não foi possível gerar a imagem agora: ${result.errorMessage ?: result.statusLabel}. Verifique a ligação à internet.",
                 primaryAgent = RaphaelAgent.IMAGENS,
                 providerName = result.providerName,
                 mediaStatus = "NONE"
             )
         }
+    }
+
+    private suspend fun generateImageWithFallback(
+        prompt: String,
+        settings: RaphaelSettings,
+        primary: AiProvider
+    ): AiImageResult {
+        val first = primary.generateImage(prompt, settings)
+        if (first.success && first.imageUrl != null) return first
+        if (primary.type != AiProviderType.POLLINATIONS) {
+            val fallback = pollinationsProvider.generateImage(prompt, settings)
+            if (fallback.success && fallback.imageUrl != null) return fallback
+        }
+        return first
     }
 
     private suspend fun executeAutonomousMission(
@@ -348,7 +451,7 @@ class AIOrchestrator(
         val norm = normalize(userInput)
         val shouldSaveMemory = norm.contains("guarda") || norm.contains("memor") || norm.contains("salva")
         val steps = mutableListOf(
-            MissionStep(1, RaphaelAgent.PESQUISA, "Pesquisar informações e comparar fontes online"),
+            MissionStep(1, RaphaelAgent.PESQUISA, "Pesquisar informações e sites reais online"),
             MissionStep(2, RaphaelAgent.ESCRITA, "Estruturar e redigir documento consolidado")
         )
         if (shouldSaveMemory) {
@@ -363,7 +466,7 @@ class AIOrchestrator(
         val sourceText = if (sources.isNotEmpty()) {
             sources.joinToString("\n\n") { "Fonte: ${it.title} (${it.url})\n${it.snippet}" }
         } else {
-            "Nenhuma fonte web direta devolvida; realizar análise baseada no conhecimento estrutural do modelo."
+            "Nenhuma fonte web direta devolvida; realizar análise estrutural."
         }
 
         val systemPrompt = buildSystemPrompt(
@@ -373,18 +476,18 @@ class AIOrchestrator(
             scheduleSummary = scheduleSummary,
             installedAppsSummary = installedAppsSummary
         )
-        val missionPrompt = "Missão autónoma solicitada: $userInput\n\nDados recolhidos na etapa de pesquisa:\n$sourceText\n\nPrepara um documento claro, comparativo e bem estruturado em português."
+        val missionPrompt = "Missão solicitada: $userInput\n\nFontes:\n$sourceText\n\nPrepara um documento claro, completo e estruturado em português."
         val aiRes = callWithFallback(provider, systemPrompt, missionPrompt, history, settings)
         steps[1] = steps[1].copy(completed = aiRes.success)
         onStepProgress(steps.toList())
 
-        val bodyText = if (aiRes.success && !aiRes.isDemoPlaceholder) {
+        val bodyText = if (aiRes.success) {
             aiRes.text
         } else if (sources.isNotEmpty()) {
-            sources.joinToString("\n\n") { "• ${it.title}\n  ${it.snippet}\n  (${it.url})" }
+            sources.joinToString("\n\n") { "• ${it.title}\n  ${it.snippet}\n  ${it.url}" }
         } else {
             return OrchestratorOutput(
-                text = "${settings.userTitle}, a missão falhou na etapa de síntese: ${aiRes.errorMessage}",
+                text = "${settings.userTitle}, a missão falhou na síntese: ${aiRes.errorMessage}",
                 primaryAgent = RaphaelAgent.PESQUISA,
                 providerName = aiRes.providerName,
                 steps = steps
@@ -396,7 +499,7 @@ class AIOrchestrator(
                 type = "DOCUMENTO",
                 prompt = userInput,
                 content = bodyText,
-                statusLabel = "Documento de missão autónoma (${aiRes.providerName})"
+                statusLabel = "Documento de missão (${aiRes.providerName})"
             )
         )
 
@@ -411,13 +514,14 @@ class AIOrchestrator(
             onStepProgress(steps.toList())
         }
 
-        val summaryHeader = "Missão concluída em ${steps.size} etapas (${sources.size} fontes consultadas):\n\n"
+        val header = "Missão concluída em ${steps.size} etapas (${sources.size} fontes reais):\n\n"
+        val refImageUrl = resolveReferenceImageUrl(userInput, sources)
         return OrchestratorOutput(
-            text = summaryHeader + bodyText,
+            text = header + bodyText,
             primaryAgent = RaphaelAgent.PESQUISA,
             providerName = aiRes.providerName,
-            mediaStatus = if (aiRes.isDemoPlaceholder) "DEMO_NOTICE" else "NONE",
-            isDemoNotice = aiRes.isDemoPlaceholder,
+            imageUrl = refImageUrl,
+            mediaStatus = "REFERENCE_IMAGE",
             steps = steps
         )
     }
@@ -428,14 +532,17 @@ class AIOrchestrator(
         settings: RaphaelSettings
     ): OrchestratorOutput {
         val provider = resolveProvider(settings)
-        val res = provider.analyzeImage(bitmap, question, settings)
+        var res = provider.analyzeImage(bitmap, question, settings)
+        if (!res.success && provider.type != AiProviderType.POLLINATIONS) {
+            res = pollinationsProvider.analyzeImage(bitmap, question, settings)
+        }
         val finalText = if (res.success) {
             memoryRepository.saveCreation(
                 CreationItemEntity(
                     type = "ANALISE",
                     prompt = question.ifBlank { "Análise visual" },
                     content = res.text,
-                    statusLabel = if (res.isDemoPlaceholder) "Análise de demonstração (Gemini requer Firebase)" else "Análise visual concluída (${res.providerName})"
+                    statusLabel = "Análise visual (${res.providerName})"
                 )
             )
             res.text
@@ -446,15 +553,13 @@ class AIOrchestrator(
         return OrchestratorOutput(
             text = finalText,
             primaryAgent = RaphaelAgent.IMAGENS,
-            providerName = res.providerName,
-            mediaStatus = if (res.isDemoPlaceholder) "DEMO_NOTICE" else "NONE",
-            isDemoNotice = res.isDemoPlaceholder
+            providerName = res.providerName
         )
     }
 
     suspend fun performWebResearch(query: String): List<ResearchSource> = withContext(Dispatchers.IO) {
         val cleanQuery = query
-            .replace(Regex("(?i)\\b(fazer uma pesquisa|fazer pesquisa|pesquisar|pesquisa|investigar|investiga|procurar na internet|procurar|sobre|compara|prepara um documento|e guarda)\\b"), " ")
+            .replace(Regex("(?i)\\b(fazer uma pesquisa|fazer pesquisa|pesquisar|pesquisa|investigar|investiga|procurar na internet|procurar|encontrar|encontra|sobre|compara|prepara um documento|e guarda)\\b"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .ifBlank { query.trim() }
@@ -477,41 +582,91 @@ class AIOrchestrator(
                     val abstractText = json.optString("AbstractText").trim()
                     val heading = json.optString("Heading").trim()
                     val abstractUrl = json.optString("AbstractURL").trim()
+                    val rawImg = json.optString("Image").trim()
+                    val ddgImg = when {
+                        rawImg.startsWith("http") -> rawImg
+                        rawImg.startsWith("/") -> "https://duckduckgo.com$rawImg"
+                        else -> null
+                    }
                     if (abstractText.isNotBlank()) {
                         results.add(
                             ResearchSource(
                                 title = heading.ifBlank { "DuckDuckGo" },
                                 snippet = abstractText,
-                                url = abstractUrl.ifBlank { "https://duckduckgo.com/?q=$encoded" }
+                                url = abstractUrl.ifBlank { "https://duckduckgo.com/?q=$encoded" },
+                                imageUrl = ddgImg
                             )
                         )
                     }
                 }
             }
         }
+        // Always include direct clickable web search site entry so the user can enter and browse
+        if (results.isEmpty()) {
+            val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+            results.add(
+                ResearchSource(
+                    title = "Resultados Google para \"$cleanQuery\"",
+                    snippet = "Toque para abrir e explorar sites diretamente no navegador.",
+                    url = "https://www.google.com/search?q=$encoded",
+                    imageUrl = buildFallbackReferenceImageUrl(cleanQuery)
+                )
+            )
+        }
         results
+    }
+
+    /**
+     * Returns the first real web thumbnail (Wikipedia/DuckDuckGo) or generates a
+     * guaranteed reference illustration URL so every search shows a visual reference.
+     */
+    fun resolveReferenceImageUrl(query: String, sources: List<ResearchSource>): String {
+        val realThumb = sources.firstNotNullOfOrNull { it.imageUrl?.takeIf { u -> u.startsWith("http") } }
+        return realThumb ?: buildFallbackReferenceImageUrl(query)
+    }
+
+    private fun buildFallbackReferenceImageUrl(query: String): String {
+        val clean = query
+            .replace(Regex("(?i)\\b(fazer uma pesquisa|fazer pesquisa|pesquisar|pesquisa|investigar|investiga|procurar na internet|procurar|encontrar|encontra|sobre|compara|prepara um documento|e guarda)\\b"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(100)
+            .ifBlank { query.take(100) }
+        val encoded = URLEncoder.encode("Reference photograph or clear informative visual illustration of: $clean, realistic, sharp focus, high quality", "UTF-8")
+        return "https://image.pollinations.ai/prompt/$encoded?model=flux&width=768&height=512&nologo=true"
     }
 
     private fun queryWikipedia(lang: String, cleanQuery: String, out: MutableList<ResearchSource>) {
         runCatching {
             val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
             val req = Request.Builder()
-                .url("https://$lang.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&srlimit=3&format=json&utf8=1")
+                .url(
+                    "https://$lang.wikipedia.org/w/api.php?action=query&generator=search" +
+                        "&gsrsearch=$encoded&gsrlimit=3&prop=pageimages|extracts" +
+                        "&pithumbsize=640&exintro=1&explaintext=1&exchars=240&format=json&utf8=1"
+                )
                 .addHeader("User-Agent", "RaphaelAI/1.0")
                 .build()
             httpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val json = JSONObject(resp.body?.string().orEmpty())
-                    val arr = json.optJSONObject("query")?.optJSONArray("search")
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val item = arr.getJSONObject(i)
-                            val title = item.optString("title")
-                            val snippet = item.optString("snippet").replace(Regex("<[^>]+>"), "")
-                            if (title.isNotBlank()) {
-                                val pageUrl = "https://$lang.wikipedia.org/wiki/${URLEncoder.encode(title.replace(" ", "_"), "UTF-8")}"
-                                out.add(ResearchSource(title, snippet, pageUrl))
-                            }
+                    val pagesObj = json.optJSONObject("query")?.optJSONObject("pages") ?: return@use
+                    val keys = pagesObj.keys()
+                    while (keys.hasNext()) {
+                        val page = pagesObj.optJSONObject(keys.next()) ?: continue
+                        val title = page.optString("title").trim()
+                        val extract = page.optString("extract").replace(Regex("\\s+"), " ").trim()
+                        val thumb = page.optJSONObject("thumbnail")?.optString("source")?.takeIf { it.startsWith("http") }
+                        if (title.isNotBlank()) {
+                            val pageUrl = "https://$lang.wikipedia.org/wiki/${URLEncoder.encode(title.replace(" ", "_"), "UTF-8")}"
+                            out.add(
+                                ResearchSource(
+                                    title = title,
+                                    snippet = extract,
+                                    url = pageUrl,
+                                    imageUrl = thumb
+                                )
+                            )
                         }
                     }
                 }
@@ -529,18 +684,16 @@ class AIOrchestrator(
         val firstAttempt = primary.generateText(systemPrompt, userPrompt, history, settings)
         if (firstAttempt.success) return firstAttempt
 
-        if (primary.type == AiProviderType.THIRD_PARTY) {
+        // Always fall back to real cloud Pollinations AI if Gemini (e.g. uninitialized Firebase / App Check)
+        // or Third-Party provider fails so the user NEVER hits a dead end.
+        if (primary.type != AiProviderType.POLLINATIONS) {
             val fallback = pollinationsProvider.generateText(systemPrompt, userPrompt, history, settings)
             if (fallback.success) {
-                return fallback.copy(
-                    text = "[Alternativa automática: Pollinations AI após indisponibilidade do terceiro provedor]\n\n${fallback.text}"
-                )
+                return fallback
             }
         }
         return firstAttempt
     }
-
-    private fun stripQuotesOrNormalize(input: String) = normalize(input)
 
     private fun normalize(input: String): String {
         val decomposed = Normalizer.normalize(input.lowercase(Locale.ROOT), Normalizer.Form.NFD)

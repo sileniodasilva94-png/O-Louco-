@@ -13,7 +13,12 @@ data class DeviceTelemetry(
     val androidVersion: String,
     val sdkInt: Int,
     val dateFormatted: String,
-    val timeFormatted: String
+    val timeFormatted: String,
+    val ramFreeMb: Long = 0L,
+    val ramTotalMb: Long = 0L,
+    val storageFreeGb: Double = 0.0,
+    val cpuAbi: String = "",
+    val is32BitOnly: Boolean = false
 )
 
 data class InstalledAppInfo(
@@ -34,7 +39,8 @@ data class CapturedNotification(
     val title: String,
     val text: String,
     val timestamp: Long,
-    val isImportant: Boolean
+    val isImportant: Boolean,
+    val canReply: Boolean = false
 )
 
 data class PendingSensitiveAction(
@@ -48,7 +54,10 @@ data class PendingSensitiveAction(
 
 enum class SensitiveActionType {
     DIAL_CALL,
-    PREPARE_SMS
+    PREPARE_SMS,
+    OPEN_WHATSAPP,
+    SEND_EMAIL,
+    REPLY_NOTIFICATION
 }
 
 data class ActionExecutionResult(
@@ -68,11 +77,19 @@ interface DeviceController {
     fun openYouTube(query: String? = null): ActionExecutionResult
     fun openPhoneDialer(number: String? = null): ActionExecutionResult
     fun prepareSms(number: String, body: String): ActionExecutionResult
+    fun openWhatsAppChat(target: String, message: String): ActionExecutionResult
+    fun composeEmail(recipient: String, subject: String, body: String): ActionExecutionResult
     fun openCalendar(): ActionExecutionResult
     fun openClockOrAlarms(): ActionExecutionResult
     fun setSystemAlarm(hour: Int, minute: Int, label: String): ActionExecutionResult
     fun setSystemTimer(seconds: Int, label: String): ActionExecutionResult
     fun openAppCategoryOrAlias(category: String, vararg aliases: String): ActionExecutionResult
+    fun toggleFlashlight(turnOn: Boolean? = null): ActionExecutionResult
+    fun adjustMediaVolume(delta: Int): ActionExecutionResult
+    fun setMediaMuted(muted: Boolean): ActionExecutionResult
+    fun openCastSettings(): ActionExecutionResult
+    fun getPairedBluetoothDeviceNames(): Pair<List<String>, ActionExecutionResult>
+    fun openSmartHomeAppOrFallback(preferredKeyword: String = ""): ActionExecutionResult
     fun isIgnoringBatteryOptimizations(): Boolean
     fun openBatteryOptimizationSettings(): ActionExecutionResult
     fun searchContacts(query: String): Pair<List<ContactMatch>, ActionExecutionResult>
@@ -109,6 +126,7 @@ interface MapsNavigator {
 interface NotificationReader {
     fun isNotificationAccessEnabled(): Boolean
     fun getCapturedNotifications(): List<CapturedNotification>
-    fun summarizeNotifications(): String
+    fun summarizeNotifications(filterPackageKeyword: String = ""): String
+    fun replyToNotification(key: String, replyText: String): ActionExecutionResult
     fun clearCapturedNotifications()
 }

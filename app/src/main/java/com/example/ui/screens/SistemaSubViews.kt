@@ -49,6 +49,8 @@ fun SettingsSubView(
     onUpdatePollinations: (String, String, String) -> Unit,
     onUpdateThirdParty: (String, String, String, String) -> Unit,
     onUpdateVoiceTuning: (Float, Float, Boolean, Boolean, Boolean) -> Unit,
+    onUpdateRoboticVoice: (Boolean) -> Unit = {},
+    onTestRoboticVoice: () -> Unit = {},
     onUpdateVoiceCaptureMode: (VoiceCaptureMode) -> Unit,
     onUpdatePalette: (HologramThemePalette) -> Unit,
     onUpdateConfirmSensitive: (Boolean) -> Unit,
@@ -260,6 +262,26 @@ fun SettingsSubView(
                                 onUpdateVoiceTuning(pitch, rate, settings.wakeWordEnabled, settings.voiceOutputEnabled, it)
                             }
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Voz Robótica Sintética (efeito metálico IA)", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = settings.roboticVoiceEnabled,
+                            onCheckedChange = onUpdateRoboticVoice,
+                            modifier = Modifier.testTag("robotic_voice_switch")
+                        )
+                    }
+
+                    Button(
+                        onClick = onTestRoboticVoice,
+                        modifier = Modifier.fillMaxWidth().testTag("test_robotic_voice_button")
+                    ) {
+                        Text(if (settings.roboticVoiceEnabled) "Testar Voz Robótica" else "Testar Voz Atual")
                     }
 
                     Row(
