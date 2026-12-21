@@ -166,6 +166,14 @@
             android:exported="false" />
 
         <receiver
+            android:name=".system.RaphaelSmsSentReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.system.ACTION_SMS_SENT" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
             android:name=".agenda.BootReceiver"
             android:exported="true">
             <intent-filter>

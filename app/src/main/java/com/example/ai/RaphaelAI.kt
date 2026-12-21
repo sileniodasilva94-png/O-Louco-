@@ -16,6 +16,7 @@ import com.example.system.RaphaelToolbox
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 class RaphaelAI(
@@ -149,13 +150,13 @@ class RaphaelAI(
         }
 
         // 0.15 Direct Any-Website Reader inside RAPHAEL (no need to open browser!)
-        val urlRegex = Regex("(?i)(https?://[\\w.-]+\\.[a-z]{2,}[^\\s]*|www\\.[\\w.-]+\\.[a-z]{2,}[^\\s]*|\\b[a-z0-9-]+\\.(?:com|org|net|pt|br|gw|io|ai|gov|edu|info|news)(?:/[^\\s]*)?)")
+        val urlRegex = Regex("(?i)(https?://[\\w.-]+\\.[a-z]{2,}[^\\s]*|www\\.[\\w.-]+\\.[a-z]{2,}[^\\s]*|\\b[a-z0-9-]{3,}\\.(?:com|org|net|pt|br|gw|io|ai|gov|edu|info|news)(?:/[^\\s]*)?)")
         val urlMatch = urlRegex.find(trimmed)
         if (urlMatch != null && !lowerTrimmed.contains("whatsapp")) {
             val rawUrl = urlMatch.value.trimEnd('.', ',', ')', '"', '\'')
             val fullUrl = if (rawUrl.startsWith("http", ignoreCase = true)) rawUrl else "https://$rawUrl"
-            val page = WebContentExtractor.fetchPageText(fullUrl, maxChars = 3200)
-            if (page.ok && page.textSnippet.isNotBlank()) {
+            val page = withTimeoutOrNull(5500L) { WebContentExtractor.fetchPageText(fullUrl, maxChars = 3200) }
+            if (page != null && page.ok && page.textSnippet.isNotBlank()) {
                 val question = trimmed.replace(urlMatch.value, " ").trim()
                 val bodyReply = if (question.length > 6 && !settings.offlineAiMode) {
                     val aiSummary = orchestrator.processTextOrMission(
@@ -440,9 +441,11 @@ class RaphaelAI(
                     secretaryManager.createTask(title = rest)
                     actionFeedbacks.add("Tarefa \"$rest\" adicionada.")
                 }
-                "NAVEGAR" -> if (rest.isNotBlank()) {
+                "NAVEGAR", "MAPA", "MAPS" -> if (rest.isNotBlank()) {
                     actionFeedbacks.add(mapsNavigator.navigateTo(rest).message)
                 }
+                "CALENDARIO" -> actionFeedbacks.add(deviceController.openCalendar().message)
+                "CONFIGURACOES" -> actionFeedbacks.add(deviceController.openSystemSettings(arg1.ifBlank { "main" }).message)
                 "LIGAR" -> if (rest.isNotBlank()) {
                     if (settings.confirmSensitiveActions) {
                         _pendingAction.value = PendingSensitiveAction(
@@ -527,6 +530,10 @@ class RaphaelAI(
     suspend fun handleImageAnalysis(bitmap: Bitmap, question: String): OrchestratorOutput {
         val settings = config.currentSettings()
         val promptLabel = question.ifBlank { "Analisar imagem selecionada" }
+        _missionSteps.value = listOf(
+            MissionStep(1, RaphaelAgent.IMAGENS, "A analisar conteúdo visual da imagem", completed = false),
+            MissionStep(2, RaphaelAgent.PESSOAL, "A sintetizar e guardar aprendizagem", completed = false)
+        )
         memoryRepository.addChatMessage(
             role = "USER",
             content = "[Imagem enviada] $promptLabel",
@@ -534,6 +541,18 @@ class RaphaelAI(
             providerTag = "MULTIMODAL"
         )
         val output = orchestrator.analyzeBitmap(bitmap, promptLabel, settings)
+        _missionSteps.value = listOf(
+            MissionStep(1, RaphaelAgent.IMAGENS, "A analisar conteúdo visual da imagem", completed = true),
+            MissionStep(2, RaphaelAgent.PESSOAL, "A sintetizar e guardar aprendizagem", completed = true)
+        )
+        if (output.text.isNotBlank() && !output.text.contains("não foi possível analisar", ignoreCase = true)) {
+            memoryRepository.saveMemory(
+                category = "APRENDIZAGEM",
+                title = "Imagem: ${promptLabel.take(36)}",
+                content = output.text.take(420),
+                importance = 3
+            )
+        }
         _geminiDemoNoticeVisible.value = output.isDemoNotice
         memoryRepository.addChatMessage(
             role = "RAPHAEL",
@@ -543,6 +562,91 @@ class RaphaelAI(
             mediaStatus = output.mediaStatus
         )
         return output
+    }
+
+    suspend fun handleVideoAnalysis(
+        context: android.content.Context,
+        uri: android.net.Uri,
+        question: String
+    ): OrchestratorOutput {
+        val settings = config.currentSettings()
+        val promptLabel = question.ifBlank { "Analisa o que este vídeo está a mostrar cena a cena, resume e destaca detalhes importantes." }
+        _missionSteps.value = listOf(
+            MissionStep(1, RaphaelAgent.VIDEO, "Extrair metadados e cenas-chave (Início, Meio, Fim)"),
+            MissionStep(2, RaphaelAgent.IMAGENS, "Analisar visualmente os frames com IA"),
+            MissionStep(3, RaphaelAgent.PESSOAL, "Aprender e memorizar conclusões do vídeo")
+        )
+        memoryRepository.addChatMessage(
+            role = "USER",
+            content = "[Vídeo enviado] $promptLabel",
+            agentTag = "VÍDEO",
+            providerTag = "ANÁLISE REAL"
+        )
+
+        val inspection = com.example.studio.RaphaelVideoAnalyzer.inspectVideo(context, uri)
+        if (!inspection.ok || inspection.storyboardBitmap == null) {
+            _missionSteps.value = emptyList()
+            val errMsg = "${settings.userTitle}, não consegui extrair frames deste vídeo (${inspection.errorMessage ?: "formato não suportado"})."
+            memoryRepository.addChatMessage("RAPHAEL", errMsg, "ANÁLISE DE VÍDEO", "LOCAL")
+            return OrchestratorOutput(errMsg, RaphaelAgent.VIDEO, "LOCAL")
+        }
+
+        _missionSteps.value = listOf(
+            MissionStep(1, RaphaelAgent.VIDEO, "Extrair metadados e cenas-chave (Início, Meio, Fim)", completed = true),
+            MissionStep(2, RaphaelAgent.IMAGENS, "Analisar visualmente os frames com IA"),
+            MissionStep(3, RaphaelAgent.PESSOAL, "Aprender e memorizar conclusões do vídeo")
+        )
+
+        val enrichedPrompt = "Este storyboard reúne ${inspection.framesExtracted} cenas reais do mesmo vídeo (INÍCIO, MEIO e FIM).\n" +
+            "Dados técnicos: ${inspection.metadataSummary}.\n" +
+            "Pedido do utilizador: $promptLabel\n" +
+            "Descreve claramente o que o vídeo mostra em cada momento, ações, objetos, texto visível e conclusão prática em português."
+        val analysis = orchestrator.analyzeBitmap(inspection.storyboardBitmap, enrichedPrompt, settings)
+        runCatching { inspection.storyboardBitmap.recycle() }
+
+        val fullReport = buildString {
+            appendLine("Análise de Vídeo Concluída (${inspection.metadataSummary})")
+            appendLine()
+            append(analysis.text)
+        }.trim()
+
+        _missionSteps.value = listOf(
+            MissionStep(1, RaphaelAgent.VIDEO, "Extrair metadados e cenas-chave (Início, Meio, Fim)", completed = true),
+            MissionStep(2, RaphaelAgent.IMAGENS, "Analisar visualmente os frames com IA", completed = true),
+            MissionStep(3, RaphaelAgent.PESSOAL, "Aprender e memorizar conclusões do vídeo", completed = true)
+        )
+
+        memoryRepository.saveCreation(
+            com.example.data.CreationItemEntity(
+                type = "VIDEO_BRIEF",
+                prompt = "Análise: $promptLabel",
+                content = fullReport,
+                statusLabel = "Análise de vídeo (${inspection.framesExtracted} frames • ${analysis.providerName})"
+            )
+        )
+        if (!analysis.text.contains("não foi possível analisar", ignoreCase = true)) {
+            memoryRepository.saveMemory(
+                category = "APRENDIZAGEM",
+                title = "Vídeo: ${promptLabel.take(36)}",
+                content = "${inspection.metadataSummary}\n${analysis.text.take(360)}",
+                importance = 4
+            )
+        }
+
+        val finalOut = OrchestratorOutput(
+            text = fullReport,
+            primaryAgent = RaphaelAgent.VIDEO,
+            providerName = analysis.providerName,
+            mediaStatus = "ANALYSIS"
+        )
+        memoryRepository.addChatMessage(
+            role = "RAPHAEL",
+            content = finalOut.text,
+            agentTag = "ANÁLISE DE VÍDEO",
+            providerTag = finalOut.providerName,
+            mediaStatus = finalOut.mediaStatus
+        )
+        return finalOut
     }
 
     suspend fun confirmPendingSensitiveAction(approved: Boolean): String {

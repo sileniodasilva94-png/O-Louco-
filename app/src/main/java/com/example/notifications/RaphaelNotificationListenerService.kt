@@ -54,6 +54,9 @@ object RaphaelNotificationStore {
         if (replyText.isBlank()) {
             return ActionExecutionResult(false, "Escreva ou diga o texto da resposta.")
         }
+        val notifMeta = _notifications.value.firstOrNull { it.key == key }
+        val channelName = notifMeta?.appName?.ifBlank { "Mensagem" } ?: "Mensagem"
+        val recipientName = notifMeta?.title?.ifBlank { channelName } ?: channelName
         return runCatching {
             val fillIntent = Intent()
             val bundle = Bundle()
@@ -62,9 +65,27 @@ object RaphaelNotificationStore {
             }
             RemoteInput.addResultsToIntent(cached.remoteInputs, fillIntent, bundle)
             cached.pendingIntent.send(context, 0, fillIntent)
-            ActionExecutionResult(true, "Resposta enviada através da notificação.")
+            com.example.system.RaphaelMessageNotifier.notifyMessageStatus(
+                context = context,
+                channel = channelName,
+                recipient = recipientName,
+                preview = replyText.trim(),
+                success = true,
+                speakConfirmation = true
+            )
+            ActionExecutionResult(true, "Resposta enviada para $recipientName ($channelName). Confirmação notificada.")
         }.getOrElse { e ->
-            ActionExecutionResult(false, "Não foi possível enviar a resposta (${e.localizedMessage ?: "expirada"}). Abra a aplicação para responder.")
+            val reason = e.localizedMessage ?: "notificação expirada"
+            com.example.system.RaphaelMessageNotifier.notifyMessageStatus(
+                context = context,
+                channel = channelName,
+                recipient = recipientName,
+                preview = replyText.trim(),
+                success = false,
+                detail = reason,
+                speakConfirmation = true
+            )
+            ActionExecutionResult(false, "Não foi possível enviar a resposta ($reason). Abra a aplicação para responder.")
         }
     }
 

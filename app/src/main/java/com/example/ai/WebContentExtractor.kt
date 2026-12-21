@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -36,8 +37,8 @@ data class FactConsensusReport(
 object WebContentExtractor {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(9, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -90,12 +91,17 @@ object WebContentExtractor {
         }
     }
 
-    suspend fun fetchTopPagesContent(urls: List<String>, maxPages: Int = 3): List<ExtractedWebPage> = coroutineScope {
+    suspend fun fetchTopPagesContent(urls: List<String>, maxPages: Int = 2): List<ExtractedWebPage> = coroutineScope {
         urls.filter { it.startsWith("https://") }
             .distinct()
             .take(maxPages)
-            .map { u -> async { fetchPageText(u, maxChars = 1600) } }
+            .map { u ->
+                async {
+                    withTimeoutOrNull(4500L) { fetchPageText(u, maxChars = 1400) }
+                }
+            }
             .awaitAll()
+            .filterNotNull()
             .filter { it.ok }
     }
 
@@ -113,10 +119,10 @@ object WebContentExtractor {
 
         val found = LinkedHashSet<String>()
         coroutineScope {
-            val wikiJob = async { fetchWikimediaImages(cleanQuery, limit * 2) }
-            val wikiPageJob = async { fetchWikipediaPageImages(cleanQuery, "pt") }
-            val wikiEnJob = async { fetchWikipediaPageImages(cleanQuery, "en") }
-            val openverseJob = async { fetchOpenverseImages(cleanQuery, limit * 2) }
+            val wikiJob = async { withTimeoutOrNull(4000L) { fetchWikimediaImages(cleanQuery, limit * 2) }.orEmpty() }
+            val wikiPageJob = async { withTimeoutOrNull(3500L) { fetchWikipediaPageImages(cleanQuery, "pt") }.orEmpty() }
+            val wikiEnJob = async { withTimeoutOrNull(3500L) { fetchWikipediaPageImages(cleanQuery, "en") }.orEmpty() }
+            val openverseJob = async { withTimeoutOrNull(4000L) { fetchOpenverseImages(cleanQuery, limit * 2) }.orEmpty() }
 
             listOf(
                 wikiPageJob.await(),

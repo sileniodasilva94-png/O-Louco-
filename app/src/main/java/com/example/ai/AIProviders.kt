@@ -771,9 +771,9 @@ private fun scaleBitmapForUpload(bitmap: Bitmap, maxDim: Int): Bitmap {
 }
 
 fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(8, TimeUnit.SECONDS)
-    .readTimeout(18, TimeUnit.SECONDS)
-    .writeTimeout(12, TimeUnit.SECONDS)
+    .connectTimeout(5, TimeUnit.SECONDS)
+    .readTimeout(10, TimeUnit.SECONDS)
+    .writeTimeout(8, TimeUnit.SECONDS)
     .followRedirects(true)
     .followSslRedirects(true)
     .build()

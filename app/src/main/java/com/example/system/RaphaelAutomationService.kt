@@ -18,7 +18,7 @@ import java.util.Locale
  * Never clicks anything unless [arm] was called by RAPHAEL within the last [TTL_MS] milliseconds.
  */
 object WhatsAppAutoSendState {
-    private const val DEFAULT_TTL_MS = 14_000L
+    private const val DEFAULT_TTL_MS = 18_000L
 
     @Volatile
     private var armedUntilMs: Long = 0L
@@ -29,10 +29,23 @@ object WhatsAppAutoSendState {
     @Volatile
     private var returnToAppAfterSend: Boolean = true
 
-    fun arm(ttlMs: Long = DEFAULT_TTL_MS, returnToRaphael: Boolean = true) {
+    @Volatile
+    private var targetLabel: String = ""
+
+    @Volatile
+    private var messagePreview: String = ""
+
+    fun arm(
+        ttlMs: Long = DEFAULT_TTL_MS,
+        returnToRaphael: Boolean = true,
+        target: String = "",
+        message: String = ""
+    ) {
         armedUntilMs = System.currentTimeMillis() + ttlMs
         armedAttempts = 0
         returnToAppAfterSend = returnToRaphael
+        targetLabel = target.trim()
+        messagePreview = message.trim()
     }
 
     fun disarm() {
@@ -44,10 +57,14 @@ object WhatsAppAutoSendState {
 
     fun shouldReturnToRaphael(): Boolean = returnToAppAfterSend
 
+    fun currentTarget(): String = targetLabel
+
+    fun currentPreview(): String = messagePreview
+
     fun registerClickAttempt(): Boolean {
         if (!isArmed()) return false
         armedAttempts++
-        if (armedAttempts > 2) {
+        if (armedAttempts > 7) {
             disarm()
             return false
         }
@@ -82,36 +99,67 @@ object WhatsAppAutoSendState {
 /**
  * Opt-in AccessibilityService that clicks WhatsApp's Send button ONLY when explicitly armed
  * by a RAPHAEL command (e.g. "manda mensagem no WhatsApp para João dizendo...").
- * Immediately disarms after clicking and returns smoothly to RAPHAEL.
+ * Retries reliably for slower 32-bit devices, disarms immediately after clicking, notifies the
+ * user via [RaphaelMessageNotifier], and returns smoothly to RAPHAEL.
  */
 class RaphaelAutomationService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var pendingClickRunnable: Runnable? = null
+    private var activeRetryCount = 0
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || !WhatsAppAutoSendState.isArmed()) return
         val pkg = event.packageName?.toString().orEmpty()
         if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") return
 
-        // Debounce slightly so WhatsApp finishes populating the prefilled message text.
+        // Reset burst retry schedule cleanly so WhatsApp finishes rendering the chat & Send icon.
         pendingClickRunnable?.let { handler.removeCallbacks(it) }
+        activeRetryCount = 0
+        scheduleTryClick(pkg, 380L)
+    }
+
+    private fun scheduleTryClick(pkg: String, delayMs: Long) {
         val runnable = Runnable { tryClickWhatsAppSend(pkg) }
         pendingClickRunnable = runnable
-        handler.postDelayed(runnable, 320L)
+        handler.postDelayed(runnable, delayMs)
     }
 
     private fun tryClickWhatsAppSend(pkg: String) {
         if (!WhatsAppAutoSendState.isArmed()) return
-        val root = rootInActiveWindow ?: return
+        val root = rootInActiveWindow ?: run {
+            if (activeRetryCount < 6) {
+                activeRetryCount++
+                scheduleTryClick(pkg, 420L)
+            }
+            return
+        }
 
-        val sendNode = findSendButton(root, pkg) ?: return
-        if (!hasPrefilledText(root, pkg)) return
+        val sendNode = findSendButton(root, pkg)
+        val hasText = hasPrefilledText(root, pkg)
+        if (sendNode == null || !hasText) {
+            if (activeRetryCount < 6 && WhatsAppAutoSendState.isArmed()) {
+                activeRetryCount++
+                scheduleTryClick(pkg, 450L)
+            }
+            return
+        }
         if (!WhatsAppAutoSendState.registerClickAttempt()) return
 
+        val target = WhatsAppAutoSendState.currentTarget().ifBlank { "WhatsApp" }
+        val preview = WhatsAppAutoSendState.currentPreview()
         val clicked = clickNodeOrParent(sendNode)
         if (clicked) {
             WhatsAppAutoSendState.disarm()
+            pendingClickRunnable?.let { handler.removeCallbacks(it) }
+            RaphaelMessageNotifier.notifyMessageStatus(
+                context = applicationContext,
+                channel = if (pkg == "com.whatsapp.w4b") "WhatsApp Business" else "WhatsApp",
+                recipient = target,
+                preview = preview,
+                success = true,
+                speakConfirmation = true
+            )
             if (WhatsAppAutoSendState.shouldReturnToRaphael()) {
                 handler.postDelayed({
                     runCatching {
@@ -126,8 +174,11 @@ class RaphaelAutomationService : AccessibilityService() {
                     }.onFailure {
                         performGlobalAction(GLOBAL_ACTION_BACK)
                     }
-                }, 480L)
+                }, 520L)
             }
+        } else if (activeRetryCount < 6 && WhatsAppAutoSendState.isArmed()) {
+            activeRetryCount++
+            scheduleTryClick(pkg, 420L)
         }
     }
 
@@ -148,7 +199,11 @@ class RaphaelAutomationService : AccessibilityService() {
     private fun findBySendContentDescription(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (node == null) return null
         val desc = node.contentDescription?.toString()?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        if (node.isVisibleToUser && node.isEnabled && (desc == "enviar" || desc == "send")) {
+        val isSendDesc = desc == "enviar" ||
+            desc == "send" ||
+            desc == "enviar mensagem" ||
+            desc == "send message"
+        if (node.isVisibleToUser && node.isEnabled && isSendDesc) {
             return node
         }
         for (i in 0 until node.childCount) {
@@ -164,21 +219,23 @@ class RaphaelAutomationService : AccessibilityService() {
             "com.whatsapp:id/entry",
             "com.whatsapp.w4b:id/entry"
         )
+        var sawEntryField = false
         for (viewId in entryIds) {
             val matches = runCatching { root.findAccessibilityNodeInfosByViewId(viewId) }.getOrNull().orEmpty()
             for (node in matches) {
+                sawEntryField = true
                 val text = node.text?.toString()?.trim().orEmpty()
                 if (text.isNotEmpty()) return true
             }
         }
-        // Fallback: if WhatsApp changed view IDs, still allow send button click when armed.
-        return true
+        // Only treat missing IDs as ready; if we DO see an empty entry box, keep waiting/retrying!
+        return !sawEntryField
     }
 
     private fun clickNodeOrParent(node: AccessibilityNodeInfo): Boolean {
         var current: AccessibilityNodeInfo? = node
         var depth = 0
-        while (current != null && depth < 4) {
+        while (current != null && depth < 5) {
             if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
                 return true
             }

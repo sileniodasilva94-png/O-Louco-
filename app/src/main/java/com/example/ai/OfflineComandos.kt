@@ -423,9 +423,9 @@ class OfflineComandos(
         }
 
         // 15. Direct Actions: Calls, SMS, WhatsApp, Email (executes immediately when confirmSensitiveActions is false!)
-        val callPrefixRegex = Regex("^(?:ligar para|liga para|chamar|telefonar para|telefona para|fazer chamada para)\\s+(.+)$")
+        val callPrefixRegex = Regex("^(?:ligar|liga|chamar|chama|telefonar|telefona|fazer chamada|faca chamada)\\s+(?:para o|para a|para|pro|pra|ao|a)\\s+(.+)$")
         if (callPrefixRegex.matches(norm)) {
-            val target = text.replace(Regex("(?i)^(rapha|raphael|rafael)?[,:\\s]*(pode|podes|quero que|por favor)?[,:\\s]*(ligar para|liga para|chamar|telefonar para|telefona para|fazer chamada para)\\s+"), "").trim()
+            val target = text.replace(Regex("(?i)^(rapha|raphael|rafael)?[,:\\s]*(pode|podes|quero que|por favor)?[,:\\s]*(ligar|liga|chamar|chama|telefonar|telefona|fazer chamada|faça chamada)\\s+(para o|para a|para|pro|pra|ao|a)\\s+"), "").trim()
             val resolved = resolvePhoneOrContact(target)
             if (settings.confirmSensitiveActions) {
                 return OfflineResolution.NeedsConfirmation(
@@ -444,9 +444,9 @@ class OfflineComandos(
             }
         }
 
-        val waPrefixRegex = Regex("^(?:whatsapp para|enviar whatsapp para|envia whatsapp para|mandar whatsapp para|manda whatsapp para|zap para|manda zap para|enviar mensagem no whatsapp para|mandar mensagem no whatsapp para)\\s+(.+)$")
+        val waPrefixRegex = Regex("^(?:whatsapp|enviar whatsapp|envia whatsapp|mandar whatsapp|manda whatsapp|zap|manda zap|enviar zap|envia zap|enviar mensagem no whatsapp|envia mensagem no whatsapp|mandar mensagem no whatsapp|manda mensagem no whatsapp|enviar mensagem pelo whatsapp|envia mensagem pelo whatsapp|mandar mensagem pelo whatsapp|manda mensagem pelo whatsapp|manda msg no zap|enviar msg no zap|manda msg no whatsapp|enviar mensagem no zap|manda mensagem no zap|fala no zap|fala no whatsapp)\\s+(?:para o|para a|para|pro|pra|ao|a)\\s+(.+)$")
         if (waPrefixRegex.matches(norm)) {
-            val clean = text.replace(Regex("(?i)^(rapha|raphael|rafael)?[,:\\s]*(pode|podes|quero que|por favor)?[,:\\s]*(whatsapp para|enviar whatsapp para|envia whatsapp para|mandar whatsapp para|manda whatsapp para|zap para|manda zap para|enviar mensagem no whatsapp para|mandar mensagem no whatsapp para)\\s+"), "").trim()
+            val clean = text.replace(Regex("(?i)^(rapha|raphael|rafael)?[,:\\s]*(pode|podes|quero que|por favor)?[,:\\s]*(whatsapp|enviar whatsapp|envia whatsapp|mandar whatsapp|manda whatsapp|zap|manda zap|enviar zap|envia zap|enviar mensagem no whatsapp|envia mensagem no whatsapp|mandar mensagem no whatsapp|manda mensagem no whatsapp|enviar mensagem pelo whatsapp|envia mensagem pelo whatsapp|mandar mensagem pelo whatsapp|manda mensagem pelo whatsapp|manda msg no zap|enviar msg no zap|manda msg no whatsapp|enviar mensagem no zap|manda mensagem no zap|fala no zap|fala no whatsapp)\\s+(para o|para a|para|pro|pra|ao|a)\\s+"), "").trim()
             val (target, body) = splitTargetAndMessage(clean)
             val resolved = resolvePhoneOrContact(target)
             if (settings.confirmSensitiveActions) {
@@ -465,8 +465,8 @@ class OfflineComandos(
             return OfflineResolution.Handled(deviceController.openWhatsAppChat(resolved, body).message, "WHATSAPP")
         }
 
-        if (norm.startsWith("enviar email para ") || norm.startsWith("envia email para ") || norm.startsWith("mandar email para ") || norm.startsWith("manda email para ") || norm.startsWith("email para ") || norm.startsWith("enviar e-mail para ")) {
-            val clean = text.replace(Regex("(?i)^(enviar e-?mail para|envia e-?mail para|mandar e-?mail para|manda e-?mail para|e-?mail para)\\s+"), "").trim()
+        if (norm.startsWith("enviar email para ") || norm.startsWith("envia email para ") || norm.startsWith("mandar email para ") || norm.startsWith("manda email para ") || norm.startsWith("email para ") || norm.startsWith("enviar e-mail para ") || norm.startsWith("manda email pro ") || norm.startsWith("manda email pra ")) {
+            val clean = text.replace(Regex("(?i)^(enviar e-?mail|envia e-?mail|mandar e-?mail|manda e-?mail|e-?mail)\\s+(para o|para a|para|pro|pra|ao)\\s+"), "").trim()
             val (recipient, body) = splitTargetAndMessage(clean)
             if (settings.confirmSensitiveActions) {
                 return OfflineResolution.NeedsConfirmation(
@@ -484,9 +484,9 @@ class OfflineComandos(
             return OfflineResolution.Handled(deviceController.composeEmail(recipient, "Mensagem via Raphael AI", body).message, "E-MAIL")
         }
 
-        val smsPrefixRegex = Regex("^(?:enviar sms para|envia sms para|mandar sms para|manda sms para|preparar sms para|enviar mensagem para|envia mensagem para|mandar mensagem para|manda mensagem para|mensagem para)\\s+(.+)$")
+        val smsPrefixRegex = Regex("^(?:enviar sms|envia sms|mandar sms|manda sms|preparar sms|enviar mensagem|envia mensagem|mandar mensagem|manda mensagem|mensagem|enviar msg|envia msg|mandar msg|manda msg|sms)\\s+(?:para o|para a|para|pro|pra|ao|a)\\s+(.+)$")
         if (smsPrefixRegex.matches(norm)) {
-            val clean = text.replace(Regex("(?i)^(rapha|raphael|rafael)?[,:\\s]*(pode|podes|quero que|por favor)?[,:\\s]*(enviar sms para|envia sms para|mandar sms para|manda sms para|preparar sms para|enviar mensagem para|envia mensagem para|mandar mensagem para|manda mensagem para|mensagem para)\\s+"), "").trim()
+            val clean = text.replace(Regex("(?i)^(rapha|raphael|rafael)?[,:\\s]*(pode|podes|quero que|por favor)?[,:\\s]*(enviar sms|envia sms|mandar sms|manda sms|preparar sms|enviar mensagem|envia mensagem|mandar mensagem|manda mensagem|mensagem|enviar msg|envia msg|mandar msg|manda msg|sms)\\s+(para o|para a|para|pro|pra|ao|a)\\s+"), "").trim()
             val (target, body) = splitTargetAndMessage(clean)
             val resolved = resolvePhoneOrContact(target)
             if (settings.confirmSensitiveActions) {

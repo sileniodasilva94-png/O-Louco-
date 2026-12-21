@@ -370,6 +370,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onSpeakText = viewModel::speakText,
                                 onExportPdf = viewModel::exportPdf,
                                 onAnalyzePhoto = { uri, q -> viewModel.analyzeSelectedImage(uri, q) },
+                                onAnalyzeVideo = { uri, q -> viewModel.analyzeSelectedVideo(uri, q) },
                                 onResolveSensitiveAction = { approved ->
                                     viewModel.resolveSensitiveAction(approved)
                                 },
@@ -571,7 +572,8 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                     activeViewer = com.example.ui.components.InAppViewerPayload.Audio(uri, title)
                                 },
                                 onGenerateRealBeat = viewModel::generateRealMusicBeat,
-                                onGenerateRealVideo = viewModel::generateRealVideoMp4
+                                onGenerateRealVideo = viewModel::generateRealVideoMp4,
+                                onAnalyzeVideo = viewModel::analyzeSelectedVideo
                             )
                         }
 

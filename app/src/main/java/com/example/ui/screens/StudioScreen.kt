@@ -156,7 +156,8 @@ fun StudioScreen(
     onOpenInAppVideo: (String, String) -> Unit = { _, _ -> },
     onOpenInAppAudio: (String, String) -> Unit = { _, _ -> },
     onGenerateRealBeat: (String, String, String, String) -> Unit = { _, _, _, _ -> },
-    onGenerateRealVideo: (String, String, String) -> Unit = { _, _, _ -> }
+    onGenerateRealVideo: (String, String, String) -> Unit = { _, _, _ -> },
+    onAnalyzeVideo: (Uri, String) -> Unit = { _, _ -> }
 ) {
     var section by remember { mutableStateOf(StudioSection.VIDEO) }
 
@@ -258,7 +259,8 @@ fun StudioScreen(
                         onDeleteCreation = onDeleteCreation,
                         onExportPdf = onExportPdf,
                         onSpeakText = onSpeakText,
-                        onGenerateRealVideo = onGenerateRealVideo
+                        onGenerateRealVideo = onGenerateRealVideo,
+                        onAnalyzeVideo = onAnalyzeVideo
                     )
                 }
             }

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -142,11 +143,13 @@ fun RaphaelHubScreen(
     onResumeMicAfterDialog: () -> Unit = {},
     localFileMatches: List<com.example.system.LocalMediaMatch> = emptyList(),
     onOpenInAppVideo: (String, String) -> Unit = { _, _ -> },
-    onOpenInAppAudio: (String, String) -> Unit = { _, _ -> }
+    onOpenInAppAudio: (String, String) -> Unit = { _, _ -> },
+    onAnalyzeVideo: (Uri, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
     var pendingPhotoQuestion by remember { mutableStateOf("") }
+    var pendingVideoQuestion by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -155,6 +158,15 @@ fun RaphaelHubScreen(
         if (uri != null) {
             onAnalyzePhoto(uri, pendingPhotoQuestion.ifBlank { inputText.ifBlank { "Analisa esta imagem em detalhe." } })
             pendingPhotoQuestion = ""
+        }
+    }
+
+    val videoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onAnalyzeVideo(uri, pendingVideoQuestion.ifBlank { inputText.ifBlank { "Analisa o que este vídeo mostra cena a cena." } })
+            pendingVideoQuestion = ""
         }
     }
 
@@ -213,7 +225,7 @@ fun RaphaelHubScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "1988004 • v3.7 • ${settings.userTitle}",
+                        text = "1988004 • v3.9 • ${settings.userTitle}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -759,6 +771,20 @@ fun RaphaelHubScreen(
                             imageVector = Icons.Default.ImageSearch,
                             contentDescription = "Selecionar imagem para análise",
                             tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            pendingVideoQuestion = inputText
+                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        },
+                        modifier = Modifier.testTag("analyze_video_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VideoLibrary,
+                            contentDescription = "Selecionar vídeo para análise",
+                            tint = MaterialTheme.colorScheme.tertiary
                         )
                     }
 

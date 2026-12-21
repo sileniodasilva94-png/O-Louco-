@@ -233,6 +233,23 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                 handleCapturedVoiceAudio(audioEvent)
             }
         }
+
+        viewModelScope.launch {
+            com.example.system.RaphaelMessageNotifier.alerts.collect { alert ->
+                val text = if (alert.success) {
+                    "Confirmação: mensagem enviada por ${alert.channel} para ${alert.recipient}" +
+                        if (alert.preview.isNotBlank()) " (\"${alert.preview}\")." else "."
+                } else {
+                    "Alerta: falha ao enviar por ${alert.channel} para ${alert.recipient} — ${alert.detail}."
+                }
+                memoryRepository.addChatMessage(
+                    role = "RAPHAEL",
+                    content = text,
+                    agentTag = if (alert.success) "ENVIO CONFIRMADO" else "FALHA DE ENVIO",
+                    providerTag = alert.channel.uppercase()
+                )
+            }
+        }
     }
 
     @Volatile
@@ -466,6 +483,22 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                     if (config.currentSettings().autoSpeakResponses) {
                         RaphaelVoiceService.speak(context, out.text)
                     }
+                }
+            } finally {
+                _isBusy.value = false
+                RaphaelVoiceBus.setProcessing(false)
+            }
+        }
+    }
+
+    fun analyzeSelectedVideo(uri: Uri, question: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            RaphaelVoiceBus.setProcessing(true)
+            try {
+                val out = raphaelAI.handleVideoAnalysis(context, uri, question)
+                if (config.currentSettings().autoSpeakResponses) {
+                    RaphaelVoiceService.speak(context, out.text)
                 }
             } finally {
                 _isBusy.value = false

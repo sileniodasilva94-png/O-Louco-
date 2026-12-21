@@ -17,8 +17,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MovieCreation
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -26,6 +31,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,7 +67,8 @@ internal fun VideoStudioSubView(
     onDeleteCreation: (CreationItemEntity) -> Unit,
     onExportPdf: (String, String) -> Unit,
     onSpeakText: (String) -> Unit,
-    onGenerateRealVideo: (String, String, String) -> Unit = { _, _, _ -> }
+    onGenerateRealVideo: (String, String, String) -> Unit = { _, _, _ -> },
+    onAnalyzeVideo: (Uri, String) -> Unit = { _, _ -> }
 ) {
     val videoCreations = remember(creations) {
         creations.filter { it.type == "VIDEO_BRIEF" }
@@ -70,6 +77,14 @@ internal fun VideoStudioSubView(
     var style by remember { mutableStateOf("Cinematográfico") }
     var duration by remember { mutableStateOf("30s") }
     var aspectRatio by remember { mutableStateOf("9:16 Vertical") }
+
+    val videoAnalyzePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onAnalyzeVideo(uri, topic.ifBlank { "Analisa o que este vídeo está a mostrar cena a cena e memoriza as conclusões." })
+        }
+    }
 
     val styles = remember {
         listOf("Cinematográfico", "Reels/TikTok", "Documentário", "Anime", "Sci-Fi", "Comercial")
@@ -198,6 +213,22 @@ internal fun VideoStudioSubView(
                         Icon(Icons.Default.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Criar Vídeo MP4 Agora (No App)")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            videoAnalyzePicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            )
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("video_studio_analyze_btn")
+                    ) {
+                        Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Analisar Vídeo da Galeria (IA + Memória)")
                     }
 
                     Button(

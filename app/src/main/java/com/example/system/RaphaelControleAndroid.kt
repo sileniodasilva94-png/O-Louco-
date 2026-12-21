@@ -385,8 +385,9 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
         val cleanNum = number.filter { it.isDigit() || it == '+' }
         val targetForDisplay = cleanNum.ifBlank { number }
 
-        // 1. Send SMS silently in the background WITHOUT opening the Messages app!
+        // 1. Send SMS silently in the background WITH real carrier sent/failure notification callback!
         if (cleanNum.length >= 6 && body.isNotBlank() && hasPermission(Manifest.permission.SEND_SMS)) {
+            val msgText = body.trim()
             val sent = runCatching {
                 val smsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     context.getSystemService(SmsManager::class.java)
@@ -394,16 +395,48 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
                     @Suppress("DEPRECATION")
                     SmsManager.getDefault()
                 }
-                val parts = smsManager.divideMessage(body.trim())
+                val parts = smsManager.divideMessage(msgText)
+                val baseCode = (System.currentTimeMillis() and 0xFFFF).toInt()
                 if (parts.size > 1) {
-                    smsManager.sendMultipartTextMessage(cleanNum, null, parts, null, null)
+                    val sentIntents = ArrayList<PendingIntent>(parts.size)
+                    for (idx in parts.indices) {
+                        val sentIntent = Intent(context, RaphaelSmsSentReceiver::class.java).apply {
+                            action = RaphaelMessageNotifier.ACTION_SMS_SENT
+                            putExtra(RaphaelMessageNotifier.EXTRA_RECIPIENT, number)
+                            putExtra(RaphaelMessageNotifier.EXTRA_PREVIEW, msgText)
+                            putExtra(RaphaelMessageNotifier.EXTRA_PART_INDEX, idx)
+                            putExtra(RaphaelMessageNotifier.EXTRA_PART_COUNT, parts.size)
+                        }
+                        sentIntents.add(
+                            PendingIntent.getBroadcast(
+                                context,
+                                baseCode + idx,
+                                sentIntent,
+                                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                            )
+                        )
+                    }
+                    smsManager.sendMultipartTextMessage(cleanNum, null, parts, sentIntents, null)
                 } else {
-                    smsManager.sendTextMessage(cleanNum, null, body.trim(), null, null)
+                    val sentIntent = Intent(context, RaphaelSmsSentReceiver::class.java).apply {
+                        action = RaphaelMessageNotifier.ACTION_SMS_SENT
+                        putExtra(RaphaelMessageNotifier.EXTRA_RECIPIENT, number)
+                        putExtra(RaphaelMessageNotifier.EXTRA_PREVIEW, msgText)
+                        putExtra(RaphaelMessageNotifier.EXTRA_PART_INDEX, 0)
+                        putExtra(RaphaelMessageNotifier.EXTRA_PART_COUNT, 1)
+                    }
+                    val pi = PendingIntent.getBroadcast(
+                        context,
+                        baseCode,
+                        sentIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    smsManager.sendTextMessage(cleanNum, null, msgText, pi, null)
                 }
                 true
             }.getOrDefault(false)
             if (sent) {
-                return ActionExecutionResult(true, "SMS enviado diretamente em segundo plano para $cleanNum.")
+                return ActionExecutionResult(true, "SMS a enviar em segundo plano para $number — vou notificar quando a operadora confirmar o envio.")
             }
         }
 
@@ -413,7 +446,7 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
             if (notif != null) {
                 val replyRes = RaphaelNotificationStore.sendReply(context, notif.key, body)
                 if (replyRes.success) {
-                    return ActionExecutionResult(true, "Mensagem enviada diretamente para ${notif.title} sem abrir a app.")
+                    return ActionExecutionResult(true, "Mensagem enviada diretamente para ${notif.title} sem abrir a app!")
                 }
             }
         }
@@ -423,7 +456,7 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val hint = if (!hasPermission(Manifest.permission.SEND_SMS) && body.isNotBlank()) {
-            " (Conceda permissão de SMS uma vez para enviar sem abrir a app.)"
+            " (Conceda permissão de SMS em Sistema > Permissões para enviar sem abrir a app.)"
         } else {
             ""
         }
@@ -446,7 +479,7 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
                 if (replyRes.success) {
                     return ActionExecutionResult(
                         true,
-                        "Mensagem enviada diretamente para ${matchedNotif.title} (${matchedNotif.appName}) sem abrir a app!"
+                        "Mensagem enviada diretamente para ${matchedNotif.title} (${matchedNotif.appName}) sem abrir a app! Notificação enviada."
                     )
                 }
             }
@@ -455,12 +488,17 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
         val encodedMsg = Uri.encode(message)
         val autoSendEnabled = message.isNotBlank() && WhatsAppAutoSendState.isServiceEnabled(context)
         if (autoSendEnabled) {
-            WhatsAppAutoSendState.arm(ttlMs = 14_000L, returnToRaphael = true)
+            WhatsAppAutoSendState.arm(
+                ttlMs = 18_000L,
+                returnToRaphael = true,
+                target = cleanName.ifBlank { target },
+                message = message
+            )
         }
         val autoSuffix = if (autoSendEnabled) {
-            " Envio automático armado — vou tocar em Enviar e voltar ao Raphael."
+            " Envio automático armado — vou tocar em Enviar, notificar e voltar ao Raphael."
         } else if (message.isNotBlank()) {
-            " (Ative 'Envio Rápido WhatsApp' em Sistema > Permissões para enviar sem tocar.)"
+            " (Ative 'Envio Rápido WhatsApp' em Sistema > Permissões para enviar e notificar sem tocar.)"
         } else {
             ""
         }
@@ -494,6 +532,14 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
             }
             val res = startSafely(sendIntent, "Mensagem pronta no WhatsApp. Escolha o contacto ($target).$autoSuffix", "WhatsApp")
             if (res.success) return res
+            val sendBiz = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, message)
+                setPackage("com.whatsapp.w4b")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val bizRes = startSafely(sendBiz, "Mensagem pronta no WhatsApp Business. Escolha o contacto ($target).$autoSuffix", "WhatsApp Business")
+            if (bizRes.success) return bizRes
         }
         WhatsAppAutoSendState.disarm()
         return launchByPackageOrAlias("com.whatsapp", "WhatsApp", "whatsapp")

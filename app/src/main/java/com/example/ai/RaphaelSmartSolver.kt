@@ -42,6 +42,45 @@ object RaphaelSmartSolver {
             }
         }
 
+        // 1b. Discount / Increase: "desconto de 20% em 150" / "aumento de 10% em 200"
+        val discMatch = Regex("(desconto|aumento|acrescer|acrescimo)\\s+(?:de\\s+)?([0-9]+(?:[.,][0-9]+)?)\\s*(?:%|por\\s*cento)\\s+(?:em|de|sobre)\\s+([0-9]+(?:[.,][0-9]+)?)").find(norm)
+        if (discMatch != null) {
+            val isDiscount = discMatch.groupValues[1] == "desconto"
+            val pct = discMatch.groupValues[2].replace(",", ".").toDoubleOrNull()
+            val base = discMatch.groupValues[3].replace(",", ".").toDoubleOrNull()
+            if (pct != null && base != null) {
+                val delta = (pct / 100.0) * base
+                val total = if (isDiscount) base - delta else base + delta
+                val label = if (isDiscount) "Desconto" else "Aumento"
+                return "$label de ${formatNum(pct)}% em ${formatNum(base)}:\n• Parcela: ${formatNum(delta)}\n• Resultado final: ${formatNum(total)}."
+            }
+        }
+
+        // 1c. Average: "media de 10, 20 e 30" / "media de 12 15 18"
+        val avgMatch = Regex("(?:calcula\\s+a\\s+|qual\\s+e\\s+a\\s+)?media\\s+(?:de\\s+|entre\\s+)?([0-9.,\\se]+)").find(norm)
+        if (avgMatch != null) {
+            val nums = Regex("[0-9]+(?:[.,][0-9]+)?").findAll(avgMatch.groupValues[1])
+                .mapNotNull { it.value.replace(",", ".").toDoubleOrNull() }
+                .toList()
+            if (nums.size >= 2) {
+                val sum = nums.sum()
+                val avg = sum / nums.size
+                return "Média de ${nums.joinToString(", ") { formatNum(it) }}:\n• Soma: ${formatNum(sum)} ÷ ${nums.size}\n• Resultado: ${formatNum(avg)}."
+            }
+        }
+
+        // 1d. Simple Rule of Three: "se 2 custa 10 quanto custa 5"
+        val rule3Match = Regex("se\\s+([0-9]+(?:[.,][0-9]+)?)\\s+\\w+\\s+([0-9]+(?:[.,][0-9]+)?)\\s+quanto\\s+\\w+\\s+([0-9]+(?:[.,][0-9]+)?)").find(norm)
+        if (rule3Match != null) {
+            val a = rule3Match.groupValues[1].replace(",", ".").toDoubleOrNull()
+            val b = rule3Match.groupValues[2].replace(",", ".").toDoubleOrNull()
+            val c = rule3Match.groupValues[3].replace(",", ".").toDoubleOrNull()
+            if (a != null && b != null && c != null && a != 0.0) {
+                val res = (b * c) / a
+                return "Regra de três:\n• (${formatNum(b)} × ${formatNum(c)}) ÷ ${formatNum(a)} = ${formatNum(res)}."
+            }
+        }
+
         // 2. Square root: "raiz de 81" / "raiz quadrada de 144"
         val sqrtMatch = Regex("raiz(?:\\s+quadrada)?\\s+de\\s+([0-9]+(?:[.,][0-9]+)?)").find(norm)
         if (sqrtMatch != null) {
@@ -51,8 +90,8 @@ object RaphaelSmartSolver {
             }
         }
 
-        // 3. Common unit conversions
-        val unitMatch = Regex("([0-9]+(?:[.,][0-9]+)?)\\s*(km|quilometros?|m|metros?|cm|centimetros?|kg|quilos?|g|gramas?|c|celsius|graus?|f|fahrenheit|h|horas?|min|minutos?)\\s+(?:em|para|pra)\\s+(km|quilometros?|m|metros?|cm|centimetros?|kg|quilos?|g|gramas?|c|celsius|graus?|f|fahrenheit|h|horas?|min|minutos?)").find(norm)
+        // 3. Common unit & digital storage conversions
+        val unitMatch = Regex("([0-9]+(?:[.,][0-9]+)?)\\s*(gb|mb|kb|km|quilometros?|m|metros?|cm|centimetros?|kg|quilos?|g|gramas?|c|celsius|graus?|f|fahrenheit|h|horas?|min|minutos?)\\s+(?:em|para|pra)\\s+(gb|mb|kb|km|quilometros?|m|metros?|cm|centimetros?|kg|quilos?|g|gramas?|c|celsius|graus?|f|fahrenheit|h|horas?|min|minutos?)").find(norm)
         if (unitMatch != null) {
             val v = unitMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
             val from = unitMatch.groupValues[2].take(2)
@@ -85,7 +124,7 @@ object RaphaelSmartSolver {
             if (res.isSuccess) {
                 val value = res.getOrThrow()
                 if (!value.isNaN() && !value.isInfinite()) {
-                    return "$exprCandidate = ${formatNum(value)}."
+                    return "Cálculo: $exprCandidate = ${formatNum(value)}."
                 }
             }
         }
@@ -105,6 +144,11 @@ object RaphaelSmartSolver {
             "f->c", "fa->ce", "fa->gr" -> ((value - 32.0) * 5.0 / 9.0) to "°C"
             "h->mi", "ho->mi" -> (value * 60.0) to "minutos"
             "mi->h", "mi->ho" -> (value / 60.0) to "horas"
+            "gb->mb" -> (value * 1024.0) to "MB"
+            "mb->gb" -> (value / 1024.0) to "GB"
+            "mb->kb" -> (value * 1024.0) to "KB"
+            "kb->mb" -> (value / 1024.0) to "MB"
+            "gb->kb" -> (value * 1024.0 * 1024.0) to "KB"
             else -> null
         }
     }

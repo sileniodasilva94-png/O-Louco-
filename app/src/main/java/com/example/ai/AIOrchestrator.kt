@@ -11,7 +11,10 @@ import com.example.data.CreationItemEntity
 import com.example.data.MemoryRepository
 import com.example.security.CreatorSecurityManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -473,11 +476,18 @@ class AIOrchestrator(
         var researchImages: List<String> = emptyList()
         var consensusReport: FactConsensusReport? = null
         if (primaryAgent == RaphaelAgent.PESQUISA) {
-            sources = performWebResearch(userInput, settings.webSearchApiKey.ifBlank { settings.tavilySearchApiKey.ifBlank { settings.braveSearchApiKey } })
-            // Fetch 4 real reference images from keyless sources (Wikimedia, Wikipedia, Openverse)
-            researchImages = WebContentExtractor.fetchReferenceImages(userInput, limit = 4)
-            // Extract actual readable content from the top sites so the user doesn't need to leave Raphael!
-            val extractedPages = WebContentExtractor.fetchTopPagesContent(sources.map { it.url }, maxPages = 3)
+            val apiKey = settings.webSearchApiKey.ifBlank { settings.tavilySearchApiKey.ifBlank { settings.braveSearchApiKey } }
+            val (fetchedSources, fetchedImages) = coroutineScope {
+                val srcJob = async { withTimeoutOrNull(5500L) { performWebResearch(userInput, apiKey) }.orEmpty() }
+                val imgJob = async { withTimeoutOrNull(4500L) { WebContentExtractor.fetchReferenceImages(userInput, limit = 4) }.orEmpty() }
+                srcJob.await() to imgJob.await()
+            }
+            sources = fetchedSources
+            researchImages = fetchedImages
+            // Extract actual readable content from the top 2 sites in parallel with a tight cap
+            val extractedPages = withTimeoutOrNull(4800L) {
+                WebContentExtractor.fetchTopPagesContent(sources.map { it.url }, maxPages = 2)
+            }.orEmpty()
             val allSnippets = sources.map { it.snippet } + extractedPages.map { it.textSnippet }
             consensusReport = WebContentExtractor.computeConsensusProbability(
                 query = userInput,
@@ -845,45 +855,71 @@ class AIOrchestrator(
 
         val results = mutableListOf<ResearchSource>()
         if (sanitizeApiKey(webSearchApiKey).isNotEmpty()) {
-            results.addAll(KeylessAiEngines.searchWebWithKey(httpClient, cleanQuery, webSearchApiKey))
+            results.addAll(
+                withTimeoutOrNull(4500L) {
+                    KeylessAiEngines.searchWebWithKey(httpClient, cleanQuery, webSearchApiKey)
+                }.orEmpty()
+            )
         }
+        // Query Wikipedia PT, Wikipedia EN, and DuckDuckGo IN PARALLEL for 3x faster live research!
         if (results.isEmpty()) {
-            queryWikipedia("pt", cleanQuery, results)
-        }
-        if (results.isEmpty()) {
-            queryWikipedia("en", cleanQuery, results)
-        }
-
-        runCatching {
-            val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
-            val req = Request.Builder()
-                .url("https://api.duckduckgo.com/?q=$encoded&format=json&no_html=1&skip_disambig=1")
-                .addHeader("User-Agent", "RaphaelAI/1.0")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) {
-                    val json = JSONObject(resp.body?.string().orEmpty())
-                    val abstractText = json.optString("AbstractText").trim()
-                    val heading = json.optString("Heading").trim()
-                    val abstractUrl = json.optString("AbstractURL").trim()
-                    val rawImg = json.optString("Image").trim()
-                    val ddgImg = when {
-                        rawImg.startsWith("http") -> rawImg
-                        rawImg.startsWith("/") -> "https://duckduckgo.com$rawImg"
-                        else -> null
-                    }
-                    if (abstractText.isNotBlank()) {
-                        results.add(
-                            ResearchSource(
-                                title = heading.ifBlank { "DuckDuckGo" },
-                                snippet = abstractText,
-                                url = abstractUrl.ifBlank { "https://duckduckgo.com/?q=$encoded" },
-                                imageUrl = ddgImg
-                            )
-                        )
-                    }
+            val (wikiPt, wikiEn, ddg) = coroutineScope {
+                val ptJob = async {
+                    withTimeoutOrNull(4000L) {
+                        val list = mutableListOf<ResearchSource>()
+                        queryWikipedia("pt", cleanQuery, list)
+                        list
+                    }.orEmpty()
                 }
+                val enJob = async {
+                    withTimeoutOrNull(4000L) {
+                        val list = mutableListOf<ResearchSource>()
+                        queryWikipedia("en", cleanQuery, list)
+                        list
+                    }.orEmpty()
+                }
+                val ddgJob = async {
+                    withTimeoutOrNull(3500L) {
+                        val list = mutableListOf<ResearchSource>()
+                        runCatching {
+                            val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+                            val req = Request.Builder()
+                                .url("https://api.duckduckgo.com/?q=$encoded&format=json&no_html=1&skip_disambig=1")
+                                .addHeader("User-Agent", "RaphaelAI/3.8")
+                                .build()
+                            httpClient.newCall(req).execute().use { resp ->
+                                if (resp.isSuccessful) {
+                                    val json = JSONObject(resp.body?.string().orEmpty())
+                                    val abstractText = json.optString("AbstractText").trim()
+                                    val heading = json.optString("Heading").trim()
+                                    val abstractUrl = json.optString("AbstractURL").trim()
+                                    val rawImg = json.optString("Image").trim()
+                                    val ddgImg = when {
+                                        rawImg.startsWith("http") -> rawImg
+                                        rawImg.startsWith("/") -> "https://duckduckgo.com$rawImg"
+                                        else -> null
+                                    }
+                                    if (abstractText.isNotBlank()) {
+                                        list.add(
+                                            ResearchSource(
+                                                title = heading.ifBlank { "DuckDuckGo" },
+                                                snippet = abstractText,
+                                                url = abstractUrl.ifBlank { "https://duckduckgo.com/?q=$encoded" },
+                                                imageUrl = ddgImg
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        list
+                    }.orEmpty()
+                }
+                Triple(ptJob.await(), enJob.await(), ddgJob.await())
             }
+            results.addAll(wikiPt)
+            if (results.size < 3) results.addAll(wikiEn)
+            results.addAll(ddg)
         }
         // Always include direct clickable web search site entry so the user can enter and browse
         if (results.isEmpty()) {
@@ -897,7 +933,7 @@ class AIOrchestrator(
                 )
             )
         }
-        results
+        results.distinctBy { it.url }.take(6)
     }
 
     /**
@@ -1008,16 +1044,18 @@ class AIOrchestrator(
             lastError = ollamaRes
         }
 
-        // 1. Keyless Pollinations multi-model failover chain (works with ZERO keys!)
+        // 1. Keyless Pollinations fast failover chain (max 2 models, tight timeout so replies stay snappy!)
         val models = when (agent) {
-            RaphaelAgent.PROGRAMACAO -> listOf(settings.codeModelPrimary, "qwen-coder", "openai", "mistral")
-            RaphaelAgent.PESQUISA -> listOf(settings.researchModelPrimary, "openai", "mistral", "llama")
-            RaphaelAgent.ESCRITA, RaphaelAgent.MUSICA, RaphaelAgent.VIDEO -> listOf(settings.chatModelPrimary, "openai", "mistral", "llama")
-            else -> listOf(settings.chatModelPrimary, "openai", "mistral", "llama", "deepseek")
-        }.map { it.trim().ifBlank { "openai" } }.distinct()
+            RaphaelAgent.PROGRAMACAO -> listOf(settings.codeModelPrimary, "qwen-coder", "openai")
+            RaphaelAgent.PESQUISA -> listOf(settings.researchModelPrimary, "openai", "mistral")
+            RaphaelAgent.ESCRITA, RaphaelAgent.MUSICA, RaphaelAgent.VIDEO -> listOf(settings.chatModelPrimary, "openai", "mistral")
+            else -> listOf(settings.chatModelPrimary, "openai", "mistral")
+        }.map { it.trim().ifBlank { "openai" } }.distinct().take(2)
 
         for (model in models) {
-            val res = KeylessAiEngines.generatePollinationsText(httpClient, model, systemPrompt, userPrompt, history)
+            val res = withTimeoutOrNull(11_000L) {
+                KeylessAiEngines.generatePollinationsText(httpClient, model, systemPrompt, userPrompt, history)
+            } ?: AiTextResult(false, "", "Pollinations ($model)", errorMessage = "Tempo esgotado")
             if (res.success) return res
             lastError = res
         }

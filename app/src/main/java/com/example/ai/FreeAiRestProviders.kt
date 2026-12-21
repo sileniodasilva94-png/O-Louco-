@@ -64,14 +64,11 @@ object KeylessAiEngines {
                 put("temperature", 0.7)
             }.toString()
 
-            for (endpoint in listOf(
-                "https://gen.pollinations.ai/v1/chat/completions",
-                "https://text.pollinations.ai/openai"
-            )) {
+            runCatching {
                 val postReq = Request.Builder()
-                    .url(endpoint)
+                    .url("https://gen.pollinations.ai/v1/chat/completions")
                     .addHeader("Accept", "application/json")
-                    .addHeader("User-Agent", "RaphaelAI/2.0")
+                    .addHeader("User-Agent", "RaphaelAI/3.8")
                     .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
 
@@ -86,13 +83,13 @@ object KeylessAiEngines {
                 }
             }
 
-            // GET fallback with explicit model
-            val encPrompt = URLEncoder.encode(userPrompt.take(1200), "UTF-8")
-            val encSystem = URLEncoder.encode(systemPrompt.take(400), "UTF-8")
+            // Fast GET fallback with explicit model
+            val encPrompt = URLEncoder.encode(userPrompt.take(1000), "UTF-8")
+            val encSystem = URLEncoder.encode(systemPrompt.take(350), "UTF-8")
             val encModel = URLEncoder.encode(model, "UTF-8")
             val getReq = Request.Builder()
                 .url("https://text.pollinations.ai/$encPrompt?model=$encModel&system=$encSystem")
-                .addHeader("User-Agent", "RaphaelAI/1.0")
+                .addHeader("User-Agent", "RaphaelAI/3.8")
                 .get()
                 .build()
 
