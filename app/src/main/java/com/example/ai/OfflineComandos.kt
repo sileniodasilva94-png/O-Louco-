@@ -25,6 +25,11 @@ sealed interface OfflineResolution {
         val pendingAction: PendingSensitiveAction
     ) : OfflineResolution
 
+    data class RunRoutine(
+        val trigger: String,
+        val steps: List<String>
+    ) : OfflineResolution
+
     data object NotLocal : OfflineResolution
 }
 
@@ -104,19 +109,39 @@ class OfflineComandos(
             )
         }
 
-        // 4. Quick Offline Calculator ("quanto é 25*4", "calcular 100 / 5")
-        val calcMatch = Regex("^(?:quanto e|quanto da|calcula|calcular|resolve|resolver)\\s+([0-9+\\-*/×÷^%().,\\sx]+)$").find(norm)
-        if (calcMatch != null) {
-            val expr = calcMatch.groupValues[1].trim()
-            val res = RaphaelToolbox.evaluateMath(expr)
-            if (res.isSuccess) {
-                val value = res.getOrThrow()
-                val formatted = if (value % 1.0 == 0.0) value.toLong().toString() else "%.4f".format(Locale.ROOT, value).trimEnd('0').trimEnd('.')
-                return OfflineResolution.Handled(
-                    responseText = "$title, $expr = $formatted.",
-                    agentTag = "CALCULADORA LOCAL"
-                )
+        // 3.5 Learn & execute reusable task routines stored permanently in memory
+        RaphaelSmartSolver.parseTeachRoutineCommand(text)?.let { routine ->
+            memoryRepository.saveMemory(
+                category = "ROTINA",
+                title = routine.trigger,
+                content = RaphaelSmartSolver.formatRoutineStorage(routine.steps),
+                importance = 5
+            )
+            return OfflineResolution.Handled(
+                responseText = "$title, aprendi a rotina \"${routine.trigger}\"! Sempre que você disser \"${routine.trigger}\", vou executar: ${routine.steps.joinToString(" → ")}.",
+                agentTag = "MEMÓRIA DE TAREFAS"
+            )
+        }
+        val cleanRoutineTrigger = norm.replace(Regex("^(?:executa|executar|roda|rodar|ativa|ativar|faz|fazer)\\s+(?:a\\s+)?rotina\\s+"), "").trim()
+        if (cleanRoutineTrigger.length >= 2) {
+            val learned = memoryRepository.getMemoriesSnapshot().firstOrNull { mem ->
+                mem.category.equals("ROTINA", ignoreCase = true) &&
+                    normalize(mem.title) == cleanRoutineTrigger
             }
+            if (learned != null) {
+                val steps = learned.content.split("|").map { it.trim() }.filter { it.isNotBlank() }
+                if (steps.isNotEmpty()) {
+                    return OfflineResolution.RunRoutine(learned.title, steps)
+                }
+            }
+        }
+
+        // 4. Instant Offline Math, Percentages, Square Roots & Unit Conversions
+        RaphaelSmartSolver.trySolve(text)?.let { solved ->
+            return OfflineResolution.Handled(
+                responseText = "$title, $solved",
+                agentTag = "CÁLCULO RÁPIDO"
+            )
         }
 
         // 5. Battery, RAM, Storage, 32-bit, Network & Device Info
@@ -348,11 +373,23 @@ class OfflineComandos(
                 notify5MinBefore = !isAlarm,
                 isAlarm = isAlarm
             )
+            var calNote = ""
+            if (!isAlarm && (norm.contains("calendario") || norm.contains("google agenda") || norm.contains("compromisso"))) {
+                val androidCtrl = deviceController as? com.example.system.RaphaelControleAndroid
+                if (androidCtrl != null) {
+                    androidCtrl.createSystemCalendarEvent(
+                        title = cleanTitle,
+                        description = "Criado pelo Raphael AI",
+                        beginTimeMs = triggerAt
+                    )
+                    calNote = " e preparado no Calendário do Android"
+                }
+            }
             val cal = Calendar.getInstance().apply { timeInMillis = triggerAt }
             val hhmm = String.format(Locale.ROOT, "%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
             val label = if (isAlarm) "Alarme" else "Compromisso"
             return OfflineResolution.Handled(
-                responseText = "$title, $label \"$cleanTitle\" agendado para as $hhmm na sua aba Hoje!",
+                responseText = "$title, $label \"$cleanTitle\" agendado para as $hhmm na sua aba Hoje$calNote!",
                 agentTag = "SECRETÁRIA PESSOAL"
             )
         }
@@ -374,8 +411,13 @@ class OfflineComandos(
             val result = mapsNavigator.navigateTo(destination)
             return OfflineResolution.Handled(responseText = result.message, agentTag = "AGENTE DE MAPAS")
         }
-        if (norm.startsWith("onde fica ") || norm.startsWith("mapa de ") || norm.startsWith("procurar local ")) {
-            val place = norm.replace(Regex("^(onde fica|mapa de|procurar local)\\s+"), "").trim()
+        if (norm.startsWith("onde fica ") || norm.startsWith("mapa de ") || norm.startsWith("procurar local ") ||
+            norm.startsWith("localiza ") || norm.startsWith("resolve no mapa ") || norm.contains("no maps") || norm.contains("no google maps")
+        ) {
+            val place = norm
+                .replace(Regex("^(onde fica|mapa de|procurar local|localiza|resolve no mapa|procura|busca)\\s+"), "")
+                .replace(Regex("\\s*(no google maps|no maps|no mapa)$"), "")
+                .trim()
             val result = mapsNavigator.searchPlaceOrCity(place)
             return OfflineResolution.Handled(responseText = result.message, agentTag = "AGENTE DE MAPAS")
         }

@@ -100,7 +100,99 @@ class RaphaelAI(
             providerTag = "VOZ/TEXTO"
         )
 
-        // 0.5 Direct Play Store / VidMate / Smart Play download & launch intents
+        // 0.1 Universal Chained Multi-Task Execution ("tarefa 1 e depois tarefa 2 e depois tarefa 3")
+        val lowerTrimmed = trimmed.lowercase().trim()
+        val isTeachingRoutine = lowerTrimmed.startsWith("aprende") ||
+            lowerTrimmed.startsWith("memoriza") || lowerTrimmed.startsWith("ensina")
+        if (forcedAgent == null && !isTeachingRoutine &&
+            (lowerTrimmed.contains(" e depois ") || lowerTrimmed.contains(" depois ") || trimmed.contains(";"))
+        ) {
+            val chainedParts = trimmed
+                .split(Regex("(?i)\\s+e\\s+depois\\s+|\\s+depois\\s+|;"))
+                .map { it.trim().trim('.') }
+                .filter { it.length >= 3 }
+                .take(5)
+            if (chainedParts.size >= 2) {
+                val results = mutableListOf<String>()
+                for ((idx, part) in chainedParts.withIndex()) {
+                    val subOut = when (val local = offlineComandos.tryExecute(part, settings)) {
+                        is OfflineResolution.Handled -> local.responseText
+                        is OfflineResolution.NeedsConfirmation -> {
+                            _pendingAction.value = local.pendingAction
+                            local.promptText
+                        }
+                        is OfflineResolution.RunRoutine -> {
+                            val subMsgs = local.steps.mapNotNull { st ->
+                                when (val r = offlineComandos.tryExecute(st, settings)) {
+                                    is OfflineResolution.Handled -> r.responseText
+                                    else -> null
+                                }
+                            }
+                            if (subMsgs.isNotEmpty()) subMsgs.joinToString(" | ") else "Rotina executada"
+                        }
+                        OfflineResolution.NotLocal -> {
+                            val subAi = orchestrator.processTextOrMission(
+                                userInput = part,
+                                settings = settings,
+                                forcedAgent = null,
+                                onStepProgress = {}
+                            )
+                            executeAiActionTags(subAi, settings).text.take(450)
+                        }
+                    }
+                    results.add("${idx + 1}. $part\n   → $subOut")
+                }
+                val unified = "Executei ${chainedParts.size} tarefas de uma vez:\n\n" + results.joinToString("\n\n")
+                memoryRepository.addChatMessage("RAPHAEL", unified, "EXECUÇÃO MÚLTIPLA", "LOCAL/IA")
+                return OrchestratorOutput(unified, RaphaelAgent.PESSOAL, "MULTI-TAREFA")
+            }
+        }
+
+        // 0.15 Direct Any-Website Reader inside RAPHAEL (no need to open browser!)
+        val urlRegex = Regex("(?i)(https?://[\\w.-]+\\.[a-z]{2,}[^\\s]*|www\\.[\\w.-]+\\.[a-z]{2,}[^\\s]*|\\b[a-z0-9-]+\\.(?:com|org|net|pt|br|gw|io|ai|gov|edu|info|news)(?:/[^\\s]*)?)")
+        val urlMatch = urlRegex.find(trimmed)
+        if (urlMatch != null && !lowerTrimmed.contains("whatsapp")) {
+            val rawUrl = urlMatch.value.trimEnd('.', ',', ')', '"', '\'')
+            val fullUrl = if (rawUrl.startsWith("http", ignoreCase = true)) rawUrl else "https://$rawUrl"
+            val page = WebContentExtractor.fetchPageText(fullUrl, maxChars = 3200)
+            if (page.ok && page.textSnippet.isNotBlank()) {
+                val question = trimmed.replace(urlMatch.value, " ").trim()
+                val bodyReply = if (question.length > 6 && !settings.offlineAiMode) {
+                    val aiSummary = orchestrator.processTextOrMission(
+                        userInput = "Analisa diretamente o conteúdo real extraído do site ${page.title} (${page.url}) e responde ao pedido \"$question\". Conteúdo:\n${page.textSnippet.take(2600)}",
+                        settings = settings,
+                        forcedAgent = RaphaelAgent.PESQUISA,
+                        onStepProgress = {}
+                    )
+                    aiSummary.text
+                } else {
+                    "Li o site direto aqui no Raphael:\n**${page.title.ifBlank { fullUrl }}**\n${page.url}\n\n${page.textSnippet.take(1600)}"
+                }
+                memoryRepository.addChatMessage("RAPHAEL", bodyReply, "LEITOR DE SITE", "WEB DIRETA")
+                return OrchestratorOutput(bodyReply, RaphaelAgent.PESQUISA, "WEB DIRETA")
+            }
+        }
+
+        // 0.2 Handle voice confirmation/cancellation for any pending action
+        if (_pendingAction.value != null) {
+            val confirmWords = setOf(
+                "confirmo", "confirma", "confirmar", "sim", "pode fazer",
+                "executa", "executar", "autorizo", "confio em voce", "confio em você", "faz isso", "ok"
+            )
+            val cancelWords = setOf("cancela", "cancelar", "nao", "não", "para", "parar", "esquecer")
+            if (confirmWords.any { lowerTrimmed == it || lowerTrimmed.startsWith("$it ") }) {
+                val msg = confirmPendingSensitiveAction(true)
+                memoryRepository.addChatMessage("RAPHAEL", msg, "AUTORIZADO", "LOCAL")
+                return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "LOCAL")
+            }
+            if (cancelWords.any { lowerTrimmed == it || lowerTrimmed.startsWith("$it ") }) {
+                val msg = confirmPendingSensitiveAction(false)
+                memoryRepository.addChatMessage("RAPHAEL", msg, "CANCELADO", "LOCAL")
+                return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "LOCAL")
+            }
+        }
+
+        // 0.5 Direct Play Store / VidMate / Smart Play / App finder intents
         val lowerCmd = trimmed.lowercase()
         val androidCtrl = deviceController as? RaphaelControleAndroid
         if (androidCtrl != null) {
@@ -109,6 +201,22 @@ class RaphaelAI(
                 val res = androidCtrl.openPlayStoreSearch(query)
                 memoryRepository.addChatMessage("RAPHAEL", res.message, "CONTROLO ANDROID", "LOCAL")
                 return OrchestratorOutput(res.message, RaphaelAgent.PESSOAL, "LOCAL")
+            }
+            if (lowerCmd.contains("encontra o app") || lowerCmd.contains("encontra aplicativo") ||
+                lowerCmd.contains("encontra o aplicativo") || lowerCmd.contains("procura o app") ||
+                lowerCmd.contains("procura aplicativo") || lowerCmd.contains("procura o aplicativo")
+            ) {
+                val query = trimmed.replace(Regex("(?i)(raphael|encontra|procura|busca|o|a|um|app|aplicativo|aplicacao|aplicação)"), " ").trim()
+                val found = androidCtrl.searchInstalledApps(query)
+                val reply = if (found.isNotEmpty()) {
+                    val top = found.take(6).joinToString("\n") { "• ${it.label} (${it.packageName})" }
+                    "Encontrei ${found.size} aplicação(ões) instalada(s) para \"$query\":\n$top\n\nDiga \"abrir ${found.first().label}\" para iniciar."
+                } else {
+                    androidCtrl.openPlayStoreSearch(query)
+                    "Não encontrei \"$query\" instalado. Já abri a pesquisa na Google Play Store para você baixar."
+                }
+                memoryRepository.addChatMessage("RAPHAEL", reply, "BUSCA DE APPS", "LOCAL")
+                return OrchestratorOutput(reply, RaphaelAgent.PESSOAL, "LOCAL")
             }
             if (lowerCmd.contains("vidmate") || lowerCmd.contains("vid mate")) {
                 val res = androidCtrl.openVidMate()
@@ -167,6 +275,32 @@ class RaphaelAI(
                     )
                 }
 
+                is OfflineResolution.RunRoutine -> {
+                    val stepResults = mutableListOf<String>()
+                    for (step in local.steps) {
+                        when (val sub = offlineComandos.tryExecute(step, settings)) {
+                            is OfflineResolution.Handled -> stepResults.add("✓ ${sub.responseText}")
+                            is OfflineResolution.NeedsConfirmation -> {
+                                _pendingAction.value = sub.pendingAction
+                                stepResults.add("? ${sub.promptText}")
+                            }
+                            else -> stepResults.add("• $step")
+                        }
+                    }
+                    val combined = "Rotina \"${local.trigger}\" executada:\n" + stepResults.joinToString("\n")
+                    memoryRepository.addChatMessage(
+                        role = "RAPHAEL",
+                        content = combined,
+                        agentTag = "ROTINA APRENDIDA",
+                        providerTag = "MEMÓRIA"
+                    )
+                    return OrchestratorOutput(
+                        text = combined,
+                        primaryAgent = RaphaelAgent.PESSOAL,
+                        providerName = "MEMÓRIA"
+                    )
+                }
+
                 OfflineResolution.NotLocal -> Unit
             }
         }
@@ -191,12 +325,22 @@ class RaphaelAI(
             return offlineOut
         }
 
-        // 3. Delegate to Central AI Orchestrator (Gemini / user keys / keyless fallback)
+        // 3. Delegate to Central AI Orchestrator (force in-app web Researcher for "pesquisa no Google" queries!)
+        val effectiveAgent = forcedAgent ?: if (
+            lowerCmd.contains("pesquisa no google") || lowerCmd.contains("busca no google") ||
+            lowerCmd.contains("procura no google") || lowerCmd.contains("pesquisar no google") ||
+            lowerCmd.contains("pesquisa em tempo real") || lowerCmd.contains("pesquisar sobre") ||
+            lowerCmd.contains("ultimas noticias") || lowerCmd.contains("últimas notícias")
+        ) {
+            RaphaelAgent.PESQUISA
+        } else {
+            null
+        }
         _missionSteps.value = emptyList()
         val rawOutput = orchestrator.processTextOrMission(
             userInput = trimmed,
             settings = settings,
-            forcedAgent = forcedAgent,
+            forcedAgent = effectiveAgent,
             onStepProgress = { steps -> _missionSteps.value = steps }
         )
         _geminiDemoNoticeVisible.value = rawOutput.isDemoNotice

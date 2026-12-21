@@ -58,7 +58,8 @@ internal fun MusicStudioSubView(
     onRunAgentPrompt: (String, RaphaelAgent) -> Unit,
     onDeleteCreation: (CreationItemEntity) -> Unit,
     onExportPdf: (String, String) -> Unit,
-    onSpeakText: (String) -> Unit
+    onSpeakText: (String) -> Unit,
+    onGenerateRealBeat: (String, String, String, String) -> Unit = { _, _, _, _ -> }
 ) {
     val musicCreations = remember(creations) {
         creations.filter { it.type == "MUSICA" }
@@ -198,6 +199,20 @@ internal fun MusicStudioSubView(
 
                     Button(
                         onClick = {
+                            onGenerateRealBeat(topic.ifBlank { "$genre $mood" }, genre, mood, bpm)
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("music_studio_real_wav_btn")
+                    ) {
+                        Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Criar Beat / Instrumental WAV Agora")
+                    }
+
+                    Button(
+                        onClick = {
                             val composedPrompt =
                                 "Música género $genre, clima $mood, $bpm, idioma $language, tema: $topic. " +
                                     "Inclui estrutura completa (Verso 1, Refrão, Verso 2, Ponte, Refrão Final), progressão de acordes, instrumentação e um prompt curto em inglês pronto para colar no Suno/Udio."
@@ -212,7 +227,7 @@ internal fun MusicStudioSubView(
                         if (isBusy) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = AbyssalVoid)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("A compor música...")
+                            Text("A criar música...")
                         } else {
                             Icon(Icons.Default.MusicNote, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
@@ -221,7 +236,7 @@ internal fun MusicStudioSubView(
                     }
 
                     ExternalMediaToolsRow(
-                        title = "GERAR ÁUDIO / CANÇÃO REAL (GRÁTIS/DIÁRIO)",
+                        title = "GERAR CANÇÃO COM VOZ IA (OPCIONAL)",
                         tools = musicEngines,
                         testTagPrefix = "music_ext"
                     )

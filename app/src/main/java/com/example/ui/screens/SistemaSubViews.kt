@@ -320,15 +320,15 @@ fun SettingsSubView(
 
                     Text("Velocidade da fala: ${"%.2f".format(rate)}", style = MaterialTheme.typography.bodyMedium)
                     Slider(
-                        value = rate,
+                        value = rate.coerceIn(0.70f, 1.85f),
                         onValueChange = { rate = it },
                         onValueChangeFinished = {
                             onUpdateVoiceTuning(pitch, rate, settings.wakeWordEnabled, settings.voiceOutputEnabled, settings.autoSpeakResponses)
                         },
-                        valueRange = 0.70f..1.35f
+                        valueRange = 0.70f..1.85f
                     )
 
-                    Text("Cor do núcleo holográfico", style = MaterialTheme.typography.titleMedium)
+                    Text("Tema & cor geográfica / holográfica", style = MaterialTheme.typography.titleMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(HologramThemePalette.entries) { palette ->
                             FilterChip(

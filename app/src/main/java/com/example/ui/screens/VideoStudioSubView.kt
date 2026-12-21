@@ -60,7 +60,8 @@ internal fun VideoStudioSubView(
     onRunAgentPrompt: (String, RaphaelAgent) -> Unit,
     onDeleteCreation: (CreationItemEntity) -> Unit,
     onExportPdf: (String, String) -> Unit,
-    onSpeakText: (String) -> Unit
+    onSpeakText: (String) -> Unit,
+    onGenerateRealVideo: (String, String, String) -> Unit = { _, _, _ -> }
 ) {
     val videoCreations = remember(creations) {
         creations.filter { it.type == "VIDEO_BRIEF" }
@@ -187,6 +188,20 @@ internal fun VideoStudioSubView(
 
                     Button(
                         onClick = {
+                            onGenerateRealVideo(topic.ifBlank { "Vídeo $style" }, style, aspectRatio)
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("video_studio_real_mp4_btn")
+                    ) {
+                        Icon(Icons.Default.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Criar Vídeo MP4 Agora (No App)")
+                    }
+
+                    Button(
+                        onClick = {
                             val composedPrompt =
                                 "Vídeo ($duration, $aspectRatio, estilo $style): $topic. " +
                                     "Inclui cenas com tempos, narração, movimentos de câmara, trilha sonora e prompts em inglês prontos para Kling/Luma/Runway."
@@ -201,7 +216,7 @@ internal fun VideoStudioSubView(
                         if (isBusy) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = AbyssalVoid)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("A criar roteiro e frame...")
+                            Text("A criar vídeo / roteiro...")
                         } else {
                             Icon(Icons.Default.MovieCreation, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
@@ -210,7 +225,7 @@ internal fun VideoStudioSubView(
                     }
 
                     ExternalMediaToolsRow(
-                        title = "GERAR MP4 REAL (CRÉDITOS GRÁTIS)",
+                        title = "VÍDEO FOTORREALISTA IA (OPCIONAL)",
                         tools = videoEngines,
                         testTagPrefix = "video_ext"
                     )

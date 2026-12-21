@@ -133,7 +133,9 @@ fun SistemaScreen(
     onLockCreatorSession: () -> Unit = {},
     onSaveRemoteBlocklistUrl: (String) -> Unit = {},
     onCheckRemoteBlocklistNow: () -> Unit = {},
-    onSetLocalCopyBlocked: (Boolean) -> Unit = {}
+    onSetLocalCopyBlocked: (Boolean) -> Unit = {},
+    onRequestEssentialPermissions: () -> Unit = {},
+    onPickMediaFolder: () -> Unit = {}
 ) {
     var section by remember { mutableStateOf(SistemaSection.MEMORIA) }
 
@@ -206,8 +208,11 @@ fun SistemaScreen(
             )
 
             SistemaSection.PERMISSOES -> PermissionsSubView(
+                settings = settings,
                 deviceController = deviceController,
                 onRequestPermission = onRequestPermission,
+                onRequestEssentialPermissions = onRequestEssentialPermissions,
+                onPickMediaFolder = onPickMediaFolder,
                 onExecute = onExecuteDeviceAction
             )
 
@@ -711,15 +716,36 @@ private fun DeviceSubView(
 
 @Composable
 private fun PermissionsSubView(
+    settings: RaphaelSettings,
     deviceController: RaphaelControleAndroid,
     onRequestPermission: (String) -> Unit,
+    onRequestEssentialPermissions: () -> Unit,
+    onPickMediaFolder: () -> Unit,
     onExecute: (() -> ActionExecutionResult) -> Unit
 ) {
     val permissionRows = buildList {
         add(Triple("Microfone (Escuta Contínua)", deviceController.hasPermission(Manifest.permission.RECORD_AUDIO)) {
             onRequestPermission(Manifest.permission.RECORD_AUDIO)
         })
-        add(Triple("Execução Contínua (Ecrã Bloqueado / Sem Otimização de Bateria)", deviceController.isIgnoringBatteryOptimizations()) {
+        add(Triple("Telefone Direto (Ligar sem tocar)", deviceController.hasPermission(Manifest.permission.CALL_PHONE)) {
+            onRequestPermission(Manifest.permission.CALL_PHONE)
+        })
+        add(Triple("SMS Direto (Enviar em 2º plano)", deviceController.hasPermission(Manifest.permission.SEND_SMS)) {
+            onRequestPermission(Manifest.permission.SEND_SMS)
+        })
+        add(Triple("Contactos (Chamadas / SMS / WhatsApp)", deviceController.hasPermission(Manifest.permission.READ_CONTACTS)) {
+            onRequestPermission(Manifest.permission.READ_CONTACTS)
+        })
+        add(Triple("Leitura & Resposta Rápida de Notificações (WhatsApp)", deviceController.isNotificationListenerEnabled()) {
+            onExecute { deviceController.openNotificationAccessSettings() }
+        })
+        add(Triple("Envio Rápido WhatsApp — Acessibilidade (Novos Chats)", deviceController.isWhatsAppAutoSendEnabled()) {
+            onExecute { deviceController.openWhatsAppAutoSendSettings() }
+        })
+        add(Triple("Pasta de Vídeos, Animes & Músicas (SAF)", settings.savedMediaTreeUri.isNotBlank()) {
+            onPickMediaFolder()
+        })
+        add(Triple("Execução Contínua (Ecrã Bloqueado / Bateria)", deviceController.isIgnoringBatteryOptimizations()) {
             onExecute { deviceController.openBatteryOptimizationSettings() }
         })
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -730,17 +756,11 @@ private fun PermissionsSubView(
         add(Triple("Alarmes Exatos (Agenda)", deviceController.canScheduleExactAlarms()) {
             onExecute { deviceController.openExactAlarmSettings() }
         })
-        add(Triple("Leitura de Notificações", deviceController.isNotificationListenerEnabled()) {
-            onExecute { deviceController.openNotificationAccessSettings() }
-        })
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             add(Triple("Bluetooth (Fones, Colunas & TVs)", deviceController.hasPermission(Manifest.permission.BLUETOOTH_CONNECT)) {
                 onRequestPermission(Manifest.permission.BLUETOOTH_CONNECT)
             })
         }
-        add(Triple("Contactos (Chamadas / SMS / WhatsApp)", deviceController.hasPermission(Manifest.permission.READ_CONTACTS)) {
-            onRequestPermission(Manifest.permission.READ_CONTACTS)
-        })
         add(Triple("Localização Aproximada", deviceController.hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             onRequestPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
         })
@@ -753,10 +773,23 @@ private fun PermissionsSubView(
     ) {
         item {
             Text(
-                text = "GESTÃO TRANSPARENTE DE AUTORIZAÇÕES",
+                text = "PAINEL DE PERMISSÕES & AUTOMAÇÕES",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary
             )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Ative de uma vez as autorizações essenciais. Para o WhatsApp enviar mesmo em conversas novas sem tocar em Enviar, ative 'Raphael AI — Envio Rápido WhatsApp' na Acessibilidade (acionado só quando você pede).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = onRequestEssentialPermissions,
+                modifier = Modifier.fillMaxWidth().testTag("grant_essential_perms_btn")
+            ) {
+                Text("Conceder Permissões Essenciais (1 Toque)")
+            }
         }
         items(permissionRows) { (name, granted, action) ->
             Card(

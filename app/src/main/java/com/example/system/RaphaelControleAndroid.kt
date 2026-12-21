@@ -453,20 +453,32 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
         }
 
         val encodedMsg = Uri.encode(message)
+        val autoSendEnabled = message.isNotBlank() && WhatsAppAutoSendState.isServiceEnabled(context)
+        if (autoSendEnabled) {
+            WhatsAppAutoSendState.arm(ttlMs = 14_000L, returnToRaphael = true)
+        }
+        val autoSuffix = if (autoSendEnabled) {
+            " Envio automático armado — vou tocar em Enviar e voltar ao Raphael."
+        } else if (message.isNotBlank()) {
+            " (Ative 'Envio Rápido WhatsApp' em Sistema > Permissões para enviar sem tocar.)"
+        } else {
+            ""
+        }
         if (digits.length >= 7) {
             val uri = Uri.parse("https://api.whatsapp.com/send?phone=$digits&text=$encodedMsg")
             val waIntent = Intent(Intent.ACTION_VIEW, uri).apply {
                 setPackage("com.whatsapp")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val direct = startSafely(waIntent, "WhatsApp aberto para $target com mensagem pronta.", "WhatsApp")
+            val direct = startSafely(waIntent, "WhatsApp aberto para $target com mensagem pronta.$autoSuffix", "WhatsApp")
             if (direct.success) return direct
             val waBizIntent = Intent(Intent.ACTION_VIEW, uri).apply {
                 setPackage("com.whatsapp.w4b")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val biz = startSafely(waBizIntent, "WhatsApp Business aberto para $target.", "WhatsApp Business")
+            val biz = startSafely(waBizIntent, "WhatsApp Business aberto para $target.$autoSuffix", "WhatsApp Business")
             if (biz.success) return biz
+            WhatsAppAutoSendState.disarm()
             return startSafely(
                 Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 "Ligação WhatsApp aberta no navegador para $target.",
@@ -480,9 +492,10 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
                 setPackage("com.whatsapp")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            val res = startSafely(sendIntent, "Mensagem pronta no WhatsApp. Escolha o contacto ($target).", "WhatsApp")
+            val res = startSafely(sendIntent, "Mensagem pronta no WhatsApp. Escolha o contacto ($target).$autoSuffix", "WhatsApp")
             if (res.success) return res
         }
+        WhatsAppAutoSendState.disarm()
         return launchByPackageOrAlias("com.whatsapp", "WhatsApp", "whatsapp")
     }
 
@@ -828,6 +841,46 @@ class RaphaelControleAndroid(private val context: Context) : DeviceController {
 
     fun isNotificationListenerEnabled(): Boolean =
         RaphaelNotificationStore.isEnabled(context)
+
+    fun isWhatsAppAutoSendEnabled(): Boolean =
+        WhatsAppAutoSendState.isServiceEnabled(context)
+
+    fun openWhatsAppAutoSendSettings(): ActionExecutionResult {
+        WhatsAppAutoSendState.openAccessibilitySettings(context)
+        return ActionExecutionResult(true, "Definições de Acessibilidade abertas. Ative 'Raphael AI — Envio Rápido WhatsApp'.")
+    }
+
+    fun createSystemCalendarEvent(
+        title: String,
+        description: String = "",
+        location: String = "",
+        beginTimeMs: Long = System.currentTimeMillis() + 3_600_000L,
+        durationMinutes: Int = 60
+    ): ActionExecutionResult {
+        val intent = Intent(Intent.ACTION_INSERT).apply {
+            data = android.provider.CalendarContract.Events.CONTENT_URI
+            putExtra(android.provider.CalendarContract.Events.TITLE, title.ifBlank { "Compromisso Raphael AI" })
+            if (description.isNotBlank()) {
+                putExtra(android.provider.CalendarContract.Events.DESCRIPTION, description)
+            }
+            if (location.isNotBlank()) {
+                putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, location)
+            }
+            putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginTimeMs)
+            putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, beginTimeMs + durationMinutes * 60_000L)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return startSafely(intent, "Evento '$title' preparado no Calendário.", "Calendário")
+    }
+
+    fun searchInstalledApps(query: String): List<InstalledAppInfo> {
+        val q = query.trim().lowercase()
+        val apps = listLaunchableApps()
+        if (q.isBlank()) return apps.take(12)
+        return apps.filter {
+            it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        }
+    }
 
     private fun isDeviceLocked(): Boolean {
         val km = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager

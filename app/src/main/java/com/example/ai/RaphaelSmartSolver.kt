@@ -1,0 +1,156 @@
+package com.example.ai
+
+import com.example.system.RaphaelToolbox
+import java.text.Normalizer
+import java.util.Locale
+import kotlin.math.sqrt
+
+data class LearnedRoutine(
+    val trigger: String,
+    val steps: List<String>
+)
+
+/**
+ * Instant offline problem solver (natural Portuguese math, percentages, square roots,
+ * common unit conversions) and persistent task/routine learning helper.
+ */
+object RaphaelSmartSolver {
+
+    private fun normalize(text: String): String =
+        Normalizer.normalize(text.trim(), Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .lowercase(Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+
+    /**
+     * Tries to solve math expressions, percentages, square roots, and unit conversions
+     * written in either symbols or natural Portuguese.
+     */
+    fun trySolve(rawInput: String): String? {
+        val norm = normalize(rawInput)
+            .replace(Regex("^(rapha|raphael|rafael)[,:\\s]+"), "")
+            .trim()
+
+        // 1. Percentage of a value: "quanto é 20% de 500" / "15 por cento de 200"
+        val pctMatch = Regex("(?:quanto e|quanto da|calcula|calcular|resolve|resolver)?\\s*([0-9]+(?:[.,][0-9]+)?)\\s*(?:%|por\\s*cento)\\s+de\\s+([0-9]+(?:[.,][0-9]+)?)").find(norm)
+        if (pctMatch != null) {
+            val pct = pctMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
+            val base = pctMatch.groupValues[2].replace(",", ".").toDoubleOrNull()
+            if (pct != null && base != null) {
+                val res = (pct / 100.0) * base
+                return "${formatNum(pct)}% de ${formatNum(base)} = ${formatNum(res)}."
+            }
+        }
+
+        // 2. Square root: "raiz de 81" / "raiz quadrada de 144"
+        val sqrtMatch = Regex("raiz(?:\\s+quadrada)?\\s+de\\s+([0-9]+(?:[.,][0-9]+)?)").find(norm)
+        if (sqrtMatch != null) {
+            val v = sqrtMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
+            if (v != null && v >= 0.0) {
+                return "√${formatNum(v)} = ${formatNum(sqrt(v))}."
+            }
+        }
+
+        // 3. Common unit conversions
+        val unitMatch = Regex("([0-9]+(?:[.,][0-9]+)?)\\s*(km|quilometros?|m|metros?|cm|centimetros?|kg|quilos?|g|gramas?|c|celsius|graus?|f|fahrenheit|h|horas?|min|minutos?)\\s+(?:em|para|pra)\\s+(km|quilometros?|m|metros?|cm|centimetros?|kg|quilos?|g|gramas?|c|celsius|graus?|f|fahrenheit|h|horas?|min|minutos?)").find(norm)
+        if (unitMatch != null) {
+            val v = unitMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
+            val from = unitMatch.groupValues[2].take(2)
+            val to = unitMatch.groupValues[3].take(2)
+            if (v != null) {
+                val converted = convertUnit(v, from, to)
+                if (converted != null) {
+                    return "${formatNum(v)} ${unitMatch.groupValues[2]} = ${formatNum(converted.first)} ${converted.second}."
+                }
+            }
+        }
+
+        // 4. Natural Portuguese arithmetic words -> symbols
+        val exprCandidate = norm
+            .replace(Regex("^(?:quanto e|quanto da|calcula|calcular|resolve|resolver|faz a conta|conta de)\\s+"), "")
+            .replace("mais", "+")
+            .replace("menos", "-")
+            .replace("vezes", "*")
+            .replace("multiplicado por", "*")
+            .replace("dividido por", "/")
+            .replace("elevado a", "^")
+            .replace("?", "")
+            .trim()
+
+        if (exprCandidate.matches(Regex("[0-9+\\-*/×÷^().,\\sx]+")) &&
+            exprCandidate.any { it in "+-*/×÷^x" } &&
+            exprCandidate.any { it.isDigit() }
+        ) {
+            val res = RaphaelToolbox.evaluateMath(exprCandidate)
+            if (res.isSuccess) {
+                val value = res.getOrThrow()
+                if (!value.isNaN() && !value.isInfinite()) {
+                    return "$exprCandidate = ${formatNum(value)}."
+                }
+            }
+        }
+
+        return null
+    }
+
+    private fun convertUnit(value: Double, from: String, to: String): Pair<Double, String>? {
+        return when ("$from->$to") {
+            "km->m", "qu->me" -> (value * 1000.0) to "metros"
+            "m->km", "me->qu", "me->km" -> (value / 1000.0) to "km"
+            "m->cm", "me->ce" -> (value * 100.0) to "cm"
+            "cm->m", "ce->me" -> (value / 100.0) to "metros"
+            "kg->g", "qu->gr" -> (value * 1000.0) to "gramas"
+            "g->kg", "gr->qu", "gr->kg" -> (value / 1000.0) to "kg"
+            "c->f", "ce->fa", "gr->fa" -> (value * 9.0 / 5.0 + 32.0) to "°F"
+            "f->c", "fa->ce", "fa->gr" -> ((value - 32.0) * 5.0 / 9.0) to "°C"
+            "h->mi", "ho->mi" -> (value * 60.0) to "minutos"
+            "mi->h", "mi->ho" -> (value / 60.0) to "horas"
+            else -> null
+        }
+    }
+
+    private fun formatNum(value: Double): String =
+        if (value % 1.0 == 0.0) value.toLong().toString()
+        else "%.4f".format(Locale.ROOT, value).trimEnd('0').trimEnd('.')
+
+    /**
+     * Parses commands like:
+     * - "aprende que quando eu disser modo noite faz baixar volume e desligar lanterna"
+     * - "memoriza rotina trabalho: briefing e abre whatsapp"
+     */
+    fun parseTeachRoutineCommand(rawInput: String): LearnedRoutine? {
+        val trimmed = rawInput.trim()
+        val norm = normalize(trimmed)
+
+        val pattern1 = Regex("^(?:aprende|aprender|memoriza|memorizar|ensina|gravar)\\s+(?:que\\s+)?quando\\s+(?:eu\\s+)?(?:disser|falar|pedir)\\s+(.+?)\\s+(?:faz|faca|executa|execute|ativa|ative)\\s+(.+)$")
+        val m1 = pattern1.find(norm)
+        if (m1 != null) {
+            val trigger = m1.groupValues[1].trim().trim('"', '\'')
+            val steps = splitRoutineSteps(m1.groupValues[2])
+            if (trigger.length >= 2 && steps.isNotEmpty()) {
+                return LearnedRoutine(trigger = trigger, steps = steps)
+            }
+        }
+
+        val pattern2 = Regex("^(?:aprende|memoriza|salva|cria|criar)\\s+(?:a\\s+)?(?:rotina|tarefa|atalho)\\s+([^:]+):\\s*(.+)$")
+        val m2 = pattern2.find(norm)
+        if (m2 != null) {
+            val trigger = m2.groupValues[1].trim().trim('"', '\'')
+            val steps = splitRoutineSteps(m2.groupValues[2])
+            if (trigger.length >= 2 && steps.isNotEmpty()) {
+                return LearnedRoutine(trigger = trigger, steps = steps)
+            }
+        }
+
+        return null
+    }
+
+    fun splitRoutineSteps(rawSteps: String): List<String> =
+        rawSteps.split(Regex("\\s+(?:e\\s+depois|depois|entao|e)\\s+|;|\\|"))
+            .map { it.trim().trim('.') }
+            .filter { it.length >= 2 }
+            .take(5)
+
+    fun formatRoutineStorage(steps: List<String>): String =
+        steps.joinToString(" | ")
+}

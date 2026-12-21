@@ -96,7 +96,7 @@ enum class StudioSection(val label: String) {
     IMAGENS("Imagens"),
     DOCUMENTOS("Docs & PDF"),
     PESQUISA("Pesquisa"),
-    MAPAS("Mapas"),
+    MAPAS("Mapas & Geo"),
     AGENTES("Agentes"),
     FERRAMENTAS("30+ Ferramentas")
 }
@@ -146,7 +146,17 @@ fun StudioScreen(
     onClearCache: () -> Unit,
     onTriggerBriefing: () -> Unit,
     onSpeakText: (String) -> Unit,
-    onJumpToChat: () -> Unit
+    onJumpToChat: () -> Unit,
+    geoThemeMapUrls: Map<String, String> = emptyMap(),
+    onLoadGeoThemeMap: (String) -> Unit = {},
+    onDownloadGeoThemeMap: (String) -> Unit = {},
+    localFileMatches: List<com.example.system.LocalMediaMatch> = emptyList(),
+    onPickMediaFolder: () -> Unit = {},
+    onSearchLocalFiles: (String, Boolean, Boolean) -> Unit = { _, _, _ -> },
+    onOpenInAppVideo: (String, String) -> Unit = { _, _ -> },
+    onOpenInAppAudio: (String, String) -> Unit = { _, _ -> },
+    onGenerateRealBeat: (String, String, String, String) -> Unit = { _, _, _, _ -> },
+    onGenerateRealVideo: (String, String, String) -> Unit = { _, _, _ -> }
 ) {
     var section by remember { mutableStateOf(StudioSection.VIDEO) }
 
@@ -227,23 +237,57 @@ fun StudioScreen(
         }
 
         when (section) {
-            StudioSection.VIDEO -> VideoStudioSubView(
-                creations = creations,
-                isBusy = isBusy,
-                onRunAgentPrompt = onRunAgentPrompt,
-                onDeleteCreation = onDeleteCreation,
-                onExportPdf = onExportPdf,
-                onSpeakText = onSpeakText
-            )
+            StudioSection.VIDEO -> Column(modifier = Modifier.fillMaxSize()) {
+                com.example.ui.components.LocalMediaFinderCard(
+                    hasSavedFolder = settings.savedMediaTreeUri.isNotBlank(),
+                    matches = localFileMatches,
+                    onlyVideos = true,
+                    onlyAudio = false,
+                    isBusy = isBusy,
+                    onPickFolder = onPickMediaFolder,
+                    onSearch = onSearchLocalFiles,
+                    onPlayVideo = onOpenInAppVideo,
+                    onPlayAudio = onOpenInAppAudio,
+                    onOpenImage = onOpenInAppImage
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    VideoStudioSubView(
+                        creations = creations,
+                        isBusy = isBusy,
+                        onRunAgentPrompt = onRunAgentPrompt,
+                        onDeleteCreation = onDeleteCreation,
+                        onExportPdf = onExportPdf,
+                        onSpeakText = onSpeakText,
+                        onGenerateRealVideo = onGenerateRealVideo
+                    )
+                }
+            }
 
-            StudioSection.MUSICA -> MusicStudioSubView(
-                creations = creations,
-                isBusy = isBusy,
-                onRunAgentPrompt = onRunAgentPrompt,
-                onDeleteCreation = onDeleteCreation,
-                onExportPdf = onExportPdf,
-                onSpeakText = onSpeakText
-            )
+            StudioSection.MUSICA -> Column(modifier = Modifier.fillMaxSize()) {
+                com.example.ui.components.LocalMediaFinderCard(
+                    hasSavedFolder = settings.savedMediaTreeUri.isNotBlank(),
+                    matches = localFileMatches,
+                    onlyVideos = false,
+                    onlyAudio = true,
+                    isBusy = isBusy,
+                    onPickFolder = onPickMediaFolder,
+                    onSearch = onSearchLocalFiles,
+                    onPlayVideo = onOpenInAppVideo,
+                    onPlayAudio = onOpenInAppAudio,
+                    onOpenImage = onOpenInAppImage
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    MusicStudioSubView(
+                        creations = creations,
+                        isBusy = isBusy,
+                        onRunAgentPrompt = onRunAgentPrompt,
+                        onDeleteCreation = onDeleteCreation,
+                        onExportPdf = onExportPdf,
+                        onSpeakText = onSpeakText,
+                        onGenerateRealBeat = onGenerateRealBeat
+                    )
+                }
+            }
 
             StudioSection.IMAGENS -> ImageStudioSubView(
                 creations = creations,
@@ -280,12 +324,15 @@ fun StudioScreen(
             StudioSection.MAPAS -> MapsSubView(
                 results = mapResults,
                 guineaBissauMapUrl = guineaBissauMapUrl,
+                geoThemeMapUrls = geoThemeMapUrls,
                 isBusy = isBusy,
                 onSearchPlaces = onSearchMapPlaces,
                 onOpenCoordinates = onOpenMapCoordinates,
                 onNavigateTo = onNavigateToDestination,
                 onLoadGuineaBissauMap = onLoadGuineaBissauMap,
                 onDownloadGuineaBissauMap = onDownloadGuineaBissauMap,
+                onLoadGeoThemeMap = onLoadGeoThemeMap,
+                onDownloadGeoThemeMap = onDownloadGeoThemeMap,
                 onOpenInAppImage = onOpenInAppImage
             )
 
@@ -623,22 +670,32 @@ private fun ResearchSubView(
 private fun MapsSubView(
     results: List<MapPlaceResult>,
     guineaBissauMapUrl: String? = null,
+    geoThemeMapUrls: Map<String, String> = emptyMap(),
     isBusy: Boolean,
     onSearchPlaces: (String) -> Unit,
     onOpenCoordinates: (Double, Double, String) -> Unit,
     onNavigateTo: (String) -> Unit,
     onLoadGuineaBissauMap: () -> Unit = {},
     onDownloadGuineaBissauMap: () -> Unit = {},
+    onLoadGeoThemeMap: (String) -> Unit = {},
+    onDownloadGeoThemeMap: (String) -> Unit = {},
     onOpenInAppImage: (String, String) -> Unit = { _, _ -> }
 ) {
     var query by remember { mutableStateOf("") }
+    var selectedThemeId by remember { mutableStateOf("guine_bissau") }
+    val selectedTheme = remember(selectedThemeId) {
+        com.example.maps.GeoThemesCatalog.themes.firstOrNull { it.id == selectedThemeId }
+            ?: com.example.maps.GeoThemesCatalog.themes.first()
+    }
+    val previewUrl = geoThemeMapUrls[selectedTheme.id]
+        ?: if (selectedTheme.id == "guine_bissau") guineaBissauMapUrl else null
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        // Real Downloadable Guiné-Bissau Map Card
+        // Geographic Themes Selector + Downloadable Real Maps
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
@@ -647,14 +704,28 @@ private fun MapsSubView(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "MAPA OFICIAL DA GUINÉ-BISSAU (BAIXAR PNG)",
+                        text = "TEMAS GEOGRÁFICOS & MAPAS (BAIXAR PNG)",
                         style = MaterialTheme.typography.labelSmall,
                         color = HoloEmerald
                     )
-                    if (!guineaBissauMapUrl.isNullOrBlank()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(com.example.maps.GeoThemesCatalog.themes, key = { it.id }) { theme ->
+                            FilterChip(
+                                selected = selectedThemeId == theme.id,
+                                onClick = { selectedThemeId = theme.id },
+                                label = { Text(theme.title, maxLines = 1) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${selectedTheme.category} • ${selectedTheme.subtitle}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!previewUrl.isNullOrBlank()) {
                         SubcomposeAsyncImage(
-                            model = guineaBissauMapUrl,
-                            contentDescription = "Mapa da Guiné-Bissau",
+                            model = previewUrl,
+                            contentDescription = selectedTheme.title,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -664,7 +735,7 @@ private fun MapsSubView(
                         )
                     } else {
                         Text(
-                            text = "Toque em 'Carregar Mapa' para ver ou 'Baixar Mapa' para guardar diretamente na Galeria (Pictures/RaphaelAI).",
+                            text = "Toque em 'Carregar Mapa' para pré-visualizar ou 'Baixar Mapa' para guardar diretamente na Galeria (Pictures/RaphaelAI).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -672,18 +743,24 @@ private fun MapsSubView(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = {
-                                if (!guineaBissauMapUrl.isNullOrBlank()) {
-                                    onOpenInAppImage(guineaBissauMapUrl, "Mapa da Guiné-Bissau")
-                                } else {
+                                if (!previewUrl.isNullOrBlank()) {
+                                    onOpenInAppImage(previewUrl, selectedTheme.title)
+                                } else if (selectedTheme.id == "guine_bissau") {
                                     onLoadGuineaBissauMap()
+                                    onLoadGeoThemeMap(selectedTheme.id)
+                                } else {
+                                    onLoadGeoThemeMap(selectedTheme.id)
                                 }
                             },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(if (guineaBissauMapUrl.isNullOrBlank()) "Carregar Mapa" else "Ampliar Mapa")
+                            Text(if (previewUrl.isNullOrBlank()) "Carregar Mapa" else "Ampliar Mapa")
                         }
                         Button(
-                            onClick = onDownloadGuineaBissauMap,
+                            onClick = {
+                                if (selectedTheme.id == "guine_bissau") onDownloadGuineaBissauMap()
+                                else onDownloadGeoThemeMap(selectedTheme.id)
+                            },
                             enabled = !isBusy,
                             modifier = Modifier.weight(1f).testTag("download_gb_map_btn")
                         ) {
@@ -691,9 +768,9 @@ private fun MapsSubView(
                         }
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Bissau", "Bafatá", "Gabú", "Cacheu", "Bolama").forEach { city ->
+                        listOf("Bissau", "Bafatá", "Gabú", "Cacheu", "Bolama", "Lisboa", "Brasília", "Luanda").forEach { city ->
                             item {
-                                OutlinedButton(onClick = { onSearchPlaces("$city Guiné-Bissau") }) {
+                                OutlinedButton(onClick = { onSearchPlaces(city) }) {
                                     Text(city)
                                 }
                             }

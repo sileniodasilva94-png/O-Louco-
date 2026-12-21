@@ -34,6 +34,7 @@ enum class KeylessVoiceEngine(val label: String, val subtitle: String) {
     STREAMELEMENTS_PT_PT("StreamElements • Cristiano (PT-PT)", "Voz masculina europeia sem chave"),
     STREAMELEMENTS_VITORIA("StreamElements • Vitória (PT-BR)", "Voz feminina clara sem chave"),
     GOOGLE_TRANSLATE_TTS("Google Translate TTS (PT)", "Pronúncia nítida sem chave"),
+    VOICERSS("VoiceRSS (Chave grátis • 350/dia)", "Registre grátis em voicerss.org"),
     EDGE_TTS_SERVER("Edge-TTS (Servidor Próprio)", "Voz neural grátis ilimitada via URL"),
     ELEVENLABS("ElevenLabs (Opcional • Chave)", "Qualidade premium (cota grátis mensal)"),
     ANDROID_LOCAL("Voz Local Android (Offline)", "Instantânea sem internet")
@@ -43,7 +44,11 @@ enum class HologramThemePalette(val label: String, val hex: String) {
     CYAN_CORE("Ciano Holográfico", "#00D9FF"),
     ABYSSAL_SAPPHIRE("Safira Abissal", "#38BDF8"),
     MYSTERY_VIOLET("Violeta dos Mistérios", "#8B5CF6"),
-    EMERALD_MATRIX("Esmeralda Tática", "#10B981")
+    EMERALD_MATRIX("Esmeralda Tática", "#10B981"),
+    SAVANNA_GOLD("Ouro da Savana", "#F59E0B"),
+    ATLAS_OCEAN("Atlântico & Ilhas", "#0EA5E9"),
+    TERRA_RUBY("Terra & Vulcões", "#EF4444"),
+    BIJAGOS_TEAL("Bijagós Tropical", "#14B8A6")
 }
 
 enum class VoiceCaptureMode(val label: String) {
@@ -93,6 +98,8 @@ data class RaphaelSettings(
     val ollamaModel: String = "llama3.2",
     val elevenLabsApiKey: String = "",
     val elevenLabsVoiceId: String = "pNInz6obpgDQGcFmaJgB",
+    val voiceRssApiKey: String = "",
+    val savedMediaTreeUri: String = "",
     val neuralTtsEnabled: Boolean = false,
     val ttsApiEndpoint: String = "",
     val ttsApiKey: String = "",
@@ -101,9 +108,9 @@ data class RaphaelSettings(
     val continuousListening: Boolean = true,
     val wakeWordEnabled: Boolean = false,
     val voiceOutputEnabled: Boolean = true,
-    // Natural crisp Portuguese tone (0.72 distorted voices; 0.94 sounds clean and slightly deep!)
-    val voicePitch: Float = 0.94f,
-    val voiceRate: Float = 1.18f,
+    // Natural crisp Portuguese tone + faster Jarvis-like cadence
+    val voicePitch: Float = 0.95f,
+    val voiceRate: Float = 1.28f,
     val hologramPalette: HologramThemePalette = HologramThemePalette.CYAN_CORE,
     val confirmSensitiveActions: Boolean = false,
     val autoSpeakResponses: Boolean = true,
@@ -163,6 +170,8 @@ class RaphaelConfig(private val context: Context) {
         val OLLAMA_MODEL = stringPreferencesKey("ollama_model")
         val ELEVENLABS_API_KEY = stringPreferencesKey("elevenlabs_api_key")
         val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
+        val VOICERSS_API_KEY = stringPreferencesKey("voicerss_api_key")
+        val SAVED_MEDIA_TREE_URI = stringPreferencesKey("saved_media_tree_uri")
         val NEURAL_TTS_ENABLED = booleanPreferencesKey("neural_tts_enabled")
         val TTS_API_ENDPOINT = stringPreferencesKey("tts_api_endpoint")
         val TTS_API_KEY = stringPreferencesKey("tts_api_key")
@@ -172,7 +181,7 @@ class RaphaelConfig(private val context: Context) {
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
         val VOICE_OUTPUT_ENABLED = booleanPreferencesKey("voice_output_enabled")
         val VOICE_PITCH = floatPreferencesKey("voice_pitch_v2")
-        val VOICE_RATE = floatPreferencesKey("voice_rate_v4")
+        val VOICE_RATE = floatPreferencesKey("voice_rate_v5")
         val HOLOGRAM_PALETTE = stringPreferencesKey("hologram_palette")
         val CONFIRM_SENSITIVE = booleanPreferencesKey("confirm_sensitive_actions_v2")
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_responses")
@@ -237,6 +246,8 @@ class RaphaelConfig(private val context: Context) {
             ollamaModel = prefs[Keys.OLLAMA_MODEL] ?: "llama3.2",
             elevenLabsApiKey = prefs[Keys.ELEVENLABS_API_KEY] ?: "",
             elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "pNInz6obpgDQGcFmaJgB",
+            voiceRssApiKey = sanitizeApiKey(prefs[Keys.VOICERSS_API_KEY] ?: ""),
+            savedMediaTreeUri = prefs[Keys.SAVED_MEDIA_TREE_URI] ?: "",
             neuralTtsEnabled = prefs[Keys.NEURAL_TTS_ENABLED] ?: false,
             ttsApiEndpoint = prefs[Keys.TTS_API_ENDPOINT] ?: "",
             ttsApiKey = prefs[Keys.TTS_API_KEY] ?: "",
@@ -245,8 +256,8 @@ class RaphaelConfig(private val context: Context) {
             continuousListening = prefs[Keys.CONTINUOUS_LISTENING] ?: true,
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: false,
             voiceOutputEnabled = prefs[Keys.VOICE_OUTPUT_ENABLED] ?: true,
-            voicePitch = prefs[Keys.VOICE_PITCH] ?: 0.94f,
-            voiceRate = prefs[Keys.VOICE_RATE] ?: 1.18f,
+            voicePitch = prefs[Keys.VOICE_PITCH] ?: 0.95f,
+            voiceRate = prefs[Keys.VOICE_RATE] ?: 1.28f,
             hologramPalette = runCatching { HologramThemePalette.valueOf(paletteName) }
                 .getOrDefault(HologramThemePalette.CYAN_CORE),
             confirmSensitiveActions = prefs[Keys.CONFIRM_SENSITIVE] ?: false,
@@ -314,6 +325,8 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.OLLAMA_MODEL] = updated.ollamaModel.trim().ifBlank { "llama3.2" }
             prefs[Keys.ELEVENLABS_API_KEY] = sanitizeApiKey(updated.elevenLabsApiKey)
             prefs[Keys.ELEVENLABS_VOICE_ID] = updated.elevenLabsVoiceId.trim().ifBlank { "pNInz6obpgDQGcFmaJgB" }
+            prefs[Keys.VOICERSS_API_KEY] = sanitizeApiKey(updated.voiceRssApiKey)
+            prefs[Keys.SAVED_MEDIA_TREE_URI] = updated.savedMediaTreeUri.trim()
             prefs[Keys.NEURAL_TTS_ENABLED] = updated.neuralTtsEnabled
             prefs[Keys.TTS_API_ENDPOINT] = updated.ttsApiEndpoint.trim()
             prefs[Keys.TTS_API_KEY] = updated.ttsApiKey.trim()
@@ -323,7 +336,7 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.WAKE_WORD_ENABLED] = updated.wakeWordEnabled
             prefs[Keys.VOICE_OUTPUT_ENABLED] = updated.voiceOutputEnabled
             prefs[Keys.VOICE_PITCH] = updated.voicePitch.coerceIn(0.6f, 1.3f)
-            prefs[Keys.VOICE_RATE] = updated.voiceRate.coerceIn(0.7f, 1.8f)
+            prefs[Keys.VOICE_RATE] = updated.voiceRate.coerceIn(0.7f, 1.85f)
             prefs[Keys.HOLOGRAM_PALETTE] = updated.hologramPalette.name
             prefs[Keys.CONFIRM_SENSITIVE] = updated.confirmSensitiveActions
             prefs[Keys.AUTO_SPEAK] = updated.autoSpeakResponses

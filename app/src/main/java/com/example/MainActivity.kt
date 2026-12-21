@@ -129,6 +129,9 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
     val researchReferenceImages by viewModel.researchReferenceImages.collectAsStateWithLifecycle()
     val researchConsensusLabel by viewModel.researchConsensusLabel.collectAsStateWithLifecycle()
     val guineaBissauMapUrl by viewModel.guineaBissauMapUrl.collectAsStateWithLifecycle()
+    val geoThemeMapUrls by viewModel.geoThemeMapUrls.collectAsStateWithLifecycle()
+    val localFileMatches by viewModel.localFileMatches.collectAsStateWithLifecycle()
+    val pendingOpenMedia by viewModel.pendingOpenMediaEvent.collectAsStateWithLifecycle()
     val creatorSecurityState by viewModel.creatorSecurityState.collectAsStateWithLifecycle()
     val mapResults by viewModel.mapResults.collectAsStateWithLifecycle()
     val statusToast by viewModel.statusToast.collectAsStateWithLifecycle()
@@ -163,6 +166,37 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
             RaphaelVoiceService.startContinuous(context)
         }
         viewModel.refreshDeviceState()
+    }
+
+    val mediaFolderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.saveMediaTreeUri(treeUri)
+        }
+    }
+
+    val requestEssentialPermissions: () -> Unit = {
+        val toRequest = buildList {
+            listOf(
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.CALL_PHONE,
+                Manifest.permission.SEND_SMS,
+                Manifest.permission.READ_CONTACTS
+            ).forEach { perm ->
+                if (ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED) {
+                    add(perm)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (toRequest.isNotEmpty()) {
+            startupPermissionsLauncher.launch(toRequest.toTypedArray())
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -207,6 +241,16 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearStatusToast()
         }
+    }
+
+    LaunchedEffect(pendingOpenMedia) {
+        val match = pendingOpenMedia ?: return@LaunchedEffect
+        activeViewer = when {
+            match.isVideo -> com.example.ui.components.InAppViewerPayload.Video(match.uriString, match.name)
+            match.isAudio -> com.example.ui.components.InAppViewerPayload.Audio(match.uriString, match.name)
+            else -> com.example.ui.components.InAppViewerPayload.Image(match.uriString, match.name)
+        }
+        viewModel.consumePendingOpenMediaEvent()
     }
 
     val destinations = listOf(
@@ -349,7 +393,14 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                     activeViewer = com.example.ui.components.InAppViewerPayload.Image(url, title)
                                 },
                                 onPauseMicForDialog = { viewModel.pauseMicForSystemDialog() },
-                                onResumeMicAfterDialog = { viewModel.resumeMicAfterSystemDialog(hasMicPermission) }
+                                onResumeMicAfterDialog = { viewModel.resumeMicAfterSystemDialog(hasMicPermission) },
+                                localFileMatches = localFileMatches,
+                                onOpenInAppVideo = { uri, title ->
+                                    activeViewer = com.example.ui.components.InAppViewerPayload.Video(uri, title)
+                                },
+                                onOpenInAppAudio = { uri, title ->
+                                    activeViewer = com.example.ui.components.InAppViewerPayload.Audio(uri, title)
+                                }
                             )
                         }
 
@@ -380,7 +431,8 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onTestVoice = {
                                     viewModel.speakText("Sistemas online, ${settings.userTitle}. Todos os motores do Raphael estão prontos.")
                                 },
-                                onOpenAndroidTtsSettings = viewModel::openAndroidTtsSettings
+                                onOpenAndroidTtsSettings = viewModel::openAndroidTtsSettings,
+                                onSaveVoiceRssKey = viewModel::saveVoiceRssApiKey
                             )
                         }
 
@@ -505,7 +557,21 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                     navigateTo(RaphaelDestination.Raphael)
                                 },
                                 onSpeakText = viewModel::speakText,
-                                onJumpToChat = { navigateTo(RaphaelDestination.Raphael) }
+                                onJumpToChat = { navigateTo(RaphaelDestination.Raphael) },
+                                geoThemeMapUrls = geoThemeMapUrls,
+                                onLoadGeoThemeMap = viewModel::loadGeoThemeMap,
+                                onDownloadGeoThemeMap = viewModel::downloadGeoThemeMap,
+                                localFileMatches = localFileMatches,
+                                onPickMediaFolder = { mediaFolderPickerLauncher.launch(null) },
+                                onSearchLocalFiles = viewModel::searchLocalFiles,
+                                onOpenInAppVideo = { uri, title ->
+                                    activeViewer = com.example.ui.components.InAppViewerPayload.Video(uri, title)
+                                },
+                                onOpenInAppAudio = { uri, title ->
+                                    activeViewer = com.example.ui.components.InAppViewerPayload.Audio(uri, title)
+                                },
+                                onGenerateRealBeat = viewModel::generateRealMusicBeat,
+                                onGenerateRealVideo = viewModel::generateRealVideoMp4
                             )
                         }
 
@@ -557,7 +623,9 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onLockCreatorSession = viewModel::lockCreatorSession,
                                 onSaveRemoteBlocklistUrl = viewModel::updateRemoteBlocklistUrl,
                                 onCheckRemoteBlocklistNow = viewModel::checkRemoteBlocklistNow,
-                                onSetLocalCopyBlocked = viewModel::setLocalCopyBlocked
+                                onSetLocalCopyBlocked = viewModel::setLocalCopyBlocked,
+                                onRequestEssentialPermissions = requestEssentialPermissions,
+                                onPickMediaFolder = { mediaFolderPickerLauncher.launch(null) }
                             )
                         }
                     }

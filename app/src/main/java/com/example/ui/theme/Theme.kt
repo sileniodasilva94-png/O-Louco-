@@ -25,6 +25,10 @@ fun RaphaelTheme(
         HologramThemePalette.ABYSSAL_SAPPHIRE -> HoloSapphire
         HologramThemePalette.MYSTERY_VIOLET -> HoloViolet
         HologramThemePalette.EMERALD_MATRIX -> HoloEmerald
+        HologramThemePalette.SAVANNA_GOLD -> HoloAmber
+        HologramThemePalette.ATLAS_OCEAN -> Color(0xFF0EA5E9)
+        HologramThemePalette.TERRA_RUBY -> HoloCrimson
+        HologramThemePalette.BIJAGOS_TEAL -> Color(0xFF14B8A6)
     }
 
     val colorScheme = darkColorScheme(

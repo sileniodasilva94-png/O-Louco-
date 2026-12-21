@@ -41,8 +41,13 @@ import com.example.data.MemoryEntity
 import com.example.data.MemoryRepository
 import com.example.data.RaphaelDatabase
 import com.example.data.TaskEntity
+import com.example.maps.GeoThemesCatalog
 import com.example.maps.MapPlaceResult
 import com.example.maps.RaphaelMapas
+import com.example.system.LocalMediaMatch
+import com.example.system.RaphaelFileFinder
+import com.example.studio.RaphaelBeatMaker
+import com.example.studio.RaphaelVideoMaker
 import com.example.notifications.RaphaelNotificationReaderImpl
 import com.example.notifications.RaphaelNotificationStore
 import com.example.system.RaphaelControleAndroid
@@ -152,6 +157,19 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     private val _guineaBissauMapUrl = MutableStateFlow<String?>(null)
     val guineaBissauMapUrl: StateFlow<String?> = _guineaBissauMapUrl.asStateFlow()
+
+    private val _geoThemeMapUrls = MutableStateFlow<Map<String, String>>(emptyMap())
+    val geoThemeMapUrls: StateFlow<Map<String, String>> = _geoThemeMapUrls.asStateFlow()
+
+    private val _localFileMatches = MutableStateFlow<List<LocalMediaMatch>>(emptyList())
+    val localFileMatches: StateFlow<List<LocalMediaMatch>> = _localFileMatches.asStateFlow()
+
+    private val _pendingOpenMediaEvent = MutableStateFlow<LocalMediaMatch?>(null)
+    val pendingOpenMediaEvent: StateFlow<LocalMediaMatch?> = _pendingOpenMediaEvent.asStateFlow()
+
+    fun consumePendingOpenMediaEvent() {
+        _pendingOpenMediaEvent.value = null
+    }
 
     val creatorSecurityState: StateFlow<CreatorSecurityState> = CreatorSecurityManager.state
 
@@ -319,6 +337,103 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             _isBusy.value = true
             RaphaelVoiceBus.setProcessing(true)
             try {
+                val lower = clean.lowercase()
+                val matchesNow = _localFileMatches.value
+                val openIdx = when {
+                    matchesNow.isNotEmpty() && (lower.contains("abre o primeiro") || lower.contains("toca o primeiro") || lower.contains("abre a primeira") || lower.contains("toca a primeira") || lower.contains("abrir primeiro")) -> 0
+                    matchesNow.size >= 2 && (lower.contains("abre o segundo") || lower.contains("toca o segundo") || lower.contains("abre a segunda") || lower.contains("toca a segunda")) -> 1
+                    matchesNow.size >= 3 && (lower.contains("abre o terceiro") || lower.contains("toca o terceiro")) -> 2
+                    else -> -1
+                }
+                if (forcedAgent == null && openIdx in matchesNow.indices) {
+                    val chosen = matchesNow[openIdx]
+                    memoryRepository.addChatMessage("USER", clean, "UTILIZADOR", "VOZ/TEXTO")
+                    _pendingOpenMediaEvent.value = chosen
+                    val reply = "A abrir \"${chosen.name}\" diretamente aqui no Raphael!"
+                    memoryRepository.addChatMessage("RAPHAEL", reply, "PLAYER INTERNO", "LOCAL")
+                    val current = config.currentSettings()
+                    if ((speakResult ?: current.autoSpeakResponses) && current.voiceOutputEnabled) {
+                        RaphaelVoiceService.speak(context, reply)
+                    }
+                    return@launch
+                }
+
+                // Direct voice creation of real playable beat WAV or video MP4!
+                if (forcedAgent == null) {
+                    val wantsCreateBeat = (lower.contains("cria") || lower.contains("criar") || lower.contains("gera") || lower.contains("gerar") || lower.contains("faz")) &&
+                        (lower.contains("beat") || lower.contains("batida") || lower.contains("instrumental") || lower.contains("uma musica") || lower.contains("uma música"))
+                    val wantsCreateVideo = (lower.contains("cria") || lower.contains("criar") || lower.contains("gera") || lower.contains("gerar") || lower.contains("faz")) &&
+                        (lower.contains("um video") || lower.contains("um vídeo") || lower.contains("video mp4") || lower.contains("vídeo mp4"))
+                    if (wantsCreateBeat) {
+                        val genre = when {
+                            lower.contains("kizomba") -> "Kizomba"
+                            lower.contains("afrobeat") || lower.contains("afro") -> "Afrobeat"
+                            lower.contains("pop") -> "Pop"
+                            lower.contains("lofi") || lower.contains("lo-fi") -> "Lo-Fi"
+                            lower.contains("rock") -> "Rock"
+                            lower.contains("gospel") -> "Gospel"
+                            lower.contains("eletron") || lower.contains("eletrôn") -> "Eletrónica"
+                            else -> "Trap/Rap"
+                        }
+                        val bpmText = when (genre) {
+                            "Kizomba" -> "95 BPM"
+                            "Afrobeat" -> "110 BPM"
+                            "Lo-Fi" -> "78 BPM"
+                            "Eletrónica" -> "128 BPM"
+                            else -> "115 BPM"
+                        }
+                        generateRealMusicBeat(clean.take(40), genre, "Motivacional", bpmText)
+                        return@launch
+                    }
+                    if (wantsCreateVideo) {
+                        val style = when {
+                            lower.contains("anime") -> "Anime"
+                            lower.contains("sci-fi") || lower.contains("futur") -> "Sci-Fi"
+                            lower.contains("tiktok") || lower.contains("reels") -> "Reels/TikTok"
+                            else -> "Cinematográfico"
+                        }
+                        val titleClean = clean.replace(Regex("(?i)^(rapha|raphael|rafael)?[,:\\s]*(cria|criar|gera|gerar|faz)\\s+(um\\s+)?(video|vídeo)\\s*(sobre|de|mp4)?\\s*"), "").trim().ifBlank { "Vídeo $style" }
+                        generateRealVideoMp4(titleClean, style, "9:16 Vertical")
+                        return@launch
+                    }
+                }
+
+                val isFileSearchQuery = (lower.contains("gerenciador") && (lower.contains("arquivo") || lower.contains("ficheiro") || lower.contains("video") || lower.contains("vídeo") || lower.contains("anime") || lower.contains("musica") || lower.contains("música"))) ||
+                    ((lower.contains("procura") || lower.contains("busca") || lower.contains("encontra") || lower.contains("acha")) &&
+                        (lower.contains("video de") || lower.contains("vídeo de") || lower.contains("anime") || lower.contains("meu arquivo") || lower.contains("meus arquivos")))
+                if (forcedAgent == null && isFileSearchQuery) {
+                    val current = config.currentSettings()
+                    memoryRepository.addChatMessage("USER", clean, "UTILIZADOR", "VOZ/TEXTO")
+                    val reply = if (current.savedMediaTreeUri.isBlank()) {
+                        "Para procurar vídeos, animes e músicas no seu aparelho com segurança, toque uma vez em 'Escolher Pasta' (em Criação > Vídeo/Música ou Sistema > Permissões) e selecione a pasta Downloads, Movies ou Anime."
+                    } else {
+                        val found = withContext(Dispatchers.IO) {
+                            RaphaelFileFinder.searchInTree(context, current.savedMediaTreeUri, clean)
+                        }
+                        _localFileMatches.value = found
+                        if (found.isEmpty()) {
+                            "Procurei na sua pasta autorizada mas não encontrei ficheiros correspondentes a \"$clean\". Pode mudar a pasta ou tentar outro nome."
+                        } else {
+                            val listText = found.take(6).joinToString("\n") { m ->
+                                val kind = when {
+                                    m.isVideo -> "Vídeo"
+                                    m.isAudio -> "Música"
+                                    m.isImage -> "Imagem"
+                                    else -> "Ficheiro"
+                                }
+                                "• [$kind] ${m.name} (${m.folderName})"
+                            }
+                            "Encontrei ${found.size} ficheiro(s) para \"$clean\":\n$listText\n\nToque no cartão acima ou diga \"abre o primeiro\" para reproduzir aqui no Raphael!"
+                        }
+                    }
+                    memoryRepository.addChatMessage("RAPHAEL", reply, "ARQUIVOS LOCAIS", "LOCAL")
+                    val shouldSpeak = speakResult ?: current.autoSpeakResponses
+                    if (shouldSpeak && current.voiceOutputEnabled) {
+                        RaphaelVoiceService.speak(context, reply)
+                    }
+                    return@launch
+                }
+
                 val out = raphaelAI.handleUserCommand(clean, forcedAgent)
                 val current = config.currentSettings()
                 val shouldSpeak = speakResult ?: current.autoSpeakResponses
@@ -569,6 +684,164 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             try {
                 val res = RaphaelDownloader.downloadGuineaBissauMap(context)
                 _statusToast.value = res.getOrElse { it.localizedMessage ?: "Falha ao baixar o mapa." }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun loadGeoThemeMap(themeId: String) {
+        val theme = GeoThemesCatalog.themes.firstOrNull { it.id == themeId } ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val url = GeoThemesCatalog.resolveMapImageUrl(theme)
+                if (url != null) {
+                    _geoThemeMapUrls.value = _geoThemeMapUrls.value + (theme.id to url)
+                    if (theme.id == "guine_bissau") _guineaBissauMapUrl.value = url
+                    _statusToast.value = "Mapa '${theme.title}' carregado!"
+                } else {
+                    _statusToast.value = "Não foi possível carregar '${theme.title}'. Verifique a internet."
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun downloadGeoThemeMap(themeId: String) {
+        val theme = GeoThemesCatalog.themes.firstOrNull { it.id == themeId } ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val url = _geoThemeMapUrls.value[theme.id] ?: GeoThemesCatalog.resolveMapImageUrl(theme)
+                if (url == null) {
+                    _statusToast.value = "Sem ligação para baixar '${theme.title}'."
+                    return@launch
+                }
+                _geoThemeMapUrls.value = _geoThemeMapUrls.value + (theme.id to url)
+                val safe = theme.id.replace(Regex("[^a-zA-Z0-9_]"), "_")
+                val res = RaphaelDownloader.downloadImageToGallery(context, url, "Mapa_${safe}_${System.currentTimeMillis()}.png")
+                _statusToast.value = res.getOrElse { it.localizedMessage ?: "Falha ao baixar mapa." }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun saveMediaTreeUri(uri: Uri) {
+        runCatching {
+            val takeFlags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            context.contentResolver.takePersistableUriPermission(uri, takeFlags)
+        }
+        viewModelScope.launch {
+            config.updateSettings { it.copy(savedMediaTreeUri = uri.toString()) }
+            _statusToast.value = "Pasta autorizada! Agora o Raphael encontra vídeos, animes e músicas automaticamente."
+            searchLocalFiles("", onlyVideos = false, onlyAudio = false)
+        }
+    }
+
+    fun searchLocalFiles(query: String, onlyVideos: Boolean = false, onlyAudio: Boolean = false) {
+        viewModelScope.launch {
+            val uriStr = config.currentSettings().savedMediaTreeUri
+            if (uriStr.isBlank()) {
+                _statusToast.value = "Escolha primeiro uma pasta do aparelho."
+                return@launch
+            }
+            _isBusy.value = true
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    RaphaelFileFinder.searchInTree(context, uriStr, query, onlyVideos, onlyAudio)
+                }
+                _localFileMatches.value = found
+                _statusToast.value = if (found.isEmpty()) {
+                    "Nenhum ficheiro encontrado para \"$query\"."
+                } else {
+                    "${found.size} ficheiro(s) encontrado(s)!"
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun saveVoiceRssApiKey(rawKey: String) {
+        val clean = sanitizeApiKey(rawKey)
+        viewModelScope.launch {
+            config.updateSettings {
+                it.copy(
+                    voiceRssApiKey = clean,
+                    keylessVoiceEngine = if (clean.isNotBlank()) KeylessVoiceEngine.VOICERSS else it.keylessVoiceEngine
+                )
+            }
+            _statusToast.value = if (clean.isNotBlank()) {
+                "Chave VoiceRSS grátis guardada e ativada!"
+            } else {
+                "Chave VoiceRSS removida."
+            }
+        }
+    }
+
+    fun generateRealMusicBeat(title: String, genre: String, mood: String, bpmText: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                _statusToast.value = "A sintetizar instrumental WAV ($genre • $bpmText)..."
+                val res = RaphaelBeatMaker.generateInstrumentalWav(context, title, genre, mood, bpmText)
+                res.onSuccess { gen ->
+                    memoryRepository.addChatMessage("RAPHAEL", gen.summary, "ESTÚDIO DE MÚSICA", "LOCAL")
+                    _pendingOpenMediaEvent.value = LocalMediaMatch(
+                        name = gen.displayName,
+                        uriString = gen.uriString,
+                        mimeType = "audio/wav",
+                        folderName = "Música/RaphaelAI",
+                        sizeBytes = 0L,
+                        isVideo = false,
+                        isAudio = true,
+                        isImage = false,
+                        score = 100
+                    )
+                    _statusToast.value = gen.summary
+                    val current = config.currentSettings()
+                    if (current.autoSpeakResponses && current.voiceOutputEnabled) {
+                        RaphaelVoiceService.speak(context, "Pronto! Criei o beat $genre em $bpmText e já abri aqui no Raphael.")
+                    }
+                }.onFailure { e ->
+                    _statusToast.value = "Falha ao gerar áudio: ${e.localizedMessage ?: "erro interno"}"
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun generateRealVideoMp4(title: String, style: String, aspectRatio: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                _statusToast.value = "A renderizar vídeo MP4 ($style)..."
+                val res = RaphaelVideoMaker.generateVideoMp4(context, title, style, aspectRatio)
+                res.onSuccess { gen ->
+                    memoryRepository.addChatMessage("RAPHAEL", gen.summary, "ESTÚDIO DE VÍDEO", "LOCAL")
+                    _pendingOpenMediaEvent.value = LocalMediaMatch(
+                        name = gen.displayName,
+                        uriString = gen.uriString,
+                        mimeType = "video/mp4",
+                        folderName = "Filmes/RaphaelAI",
+                        sizeBytes = 0L,
+                        isVideo = true,
+                        isAudio = false,
+                        isImage = false,
+                        score = 100
+                    )
+                    _statusToast.value = gen.summary
+                    val current = config.currentSettings()
+                    if (current.autoSpeakResponses && current.voiceOutputEnabled) {
+                        RaphaelVoiceService.speak(context, "Pronto! Renderizei o vídeo MP4 e já abri aqui no Raphael.")
+                    }
+                }.onFailure { e ->
+                    _statusToast.value = "Falha ao renderizar MP4: ${e.localizedMessage ?: "codec indisponível"}"
+                }
             } finally {
                 _isBusy.value = false
             }

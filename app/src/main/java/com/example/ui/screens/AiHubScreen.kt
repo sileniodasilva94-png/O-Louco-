@@ -108,7 +108,8 @@ fun AiHubScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onTestKeylessConnection: () -> Unit,
     onTestVoice: () -> Unit,
-    onOpenAndroidTtsSettings: () -> Unit
+    onOpenAndroidTtsSettings: () -> Unit,
+    onSaveVoiceRssKey: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedArea by remember { mutableStateOf(KeylessArea.TODAS) }
@@ -262,7 +263,9 @@ fun AiHubScreen(
                             settings = settings,
                             onSelectVoiceEngine = onSelectVoiceEngine,
                             onTestVoice = onTestVoice,
-                            onOpenAndroidTtsSettings = onOpenAndroidTtsSettings
+                            onOpenAndroidTtsSettings = onOpenAndroidTtsSettings,
+                            onSaveVoiceRssKey = onSaveVoiceRssKey,
+                            onOpenExternal = openUrl
                         )
                     }
                 }
@@ -680,8 +683,11 @@ private fun KeylessVoiceSelectorCard(
     settings: RaphaelSettings,
     onSelectVoiceEngine: (KeylessVoiceEngine) -> Unit,
     onTestVoice: () -> Unit,
-    onOpenAndroidTtsSettings: () -> Unit
+    onOpenAndroidTtsSettings: () -> Unit,
+    onSaveVoiceRssKey: (String) -> Unit = {},
+    onOpenExternal: (String) -> Unit = {}
 ) {
+    var voiceRssInput by remember(settings.voiceRssApiKey) { mutableStateOf(settings.voiceRssApiKey) }
     Card(
         colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
@@ -736,6 +742,31 @@ private fun KeylessVoiceSelectorCard(
                             )
                         }
                     }
+                }
+            }
+
+            OutlinedTextField(
+                value = voiceRssInput,
+                onValueChange = { voiceRssInput = it },
+                label = { Text("Chave VoiceRSS grátis (350 áudios/dia)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("voicerss_key_input")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = { onSaveVoiceRssKey(voiceRssInput) },
+                    modifier = Modifier.weight(1f).testTag("save_voicerss_key_btn")
+                ) {
+                    Text("Guardar Chave Grátis")
+                }
+                OutlinedButton(
+                    onClick = { onOpenExternal("https://www.voicerss.org/registration.aspx") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Obter Chave")
                 }
             }
 

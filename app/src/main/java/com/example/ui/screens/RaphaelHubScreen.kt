@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -138,7 +139,10 @@ fun RaphaelHubScreen(
     onDownloadImage: (String, String) -> Unit = { _, _ -> },
     onOpenInAppImage: (String, String) -> Unit = { _, _ -> },
     onPauseMicForDialog: () -> Unit = {},
-    onResumeMicAfterDialog: () -> Unit = {}
+    onResumeMicAfterDialog: () -> Unit = {},
+    localFileMatches: List<com.example.system.LocalMediaMatch> = emptyList(),
+    onOpenInAppVideo: (String, String) -> Unit = { _, _ -> },
+    onOpenInAppAudio: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -209,7 +213,7 @@ fun RaphaelHubScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "1988004 • v3.3 • ${settings.userTitle}",
+                        text = "1988004 • v3.7 • ${settings.userTitle}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -602,6 +606,39 @@ fun RaphaelHubScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            if (localFileMatches.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(localFileMatches.take(6), key = { it.uriString }) { match ->
+                        Surface(
+                            onClick = {
+                                when {
+                                    match.isVideo -> onOpenInAppVideo(match.uriString, match.name)
+                                    match.isAudio -> onOpenInAppAudio(match.uriString, match.name)
+                                    else -> onOpenInAppImage(match.uriString, match.name)
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = HoloEmerald.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, HoloEmerald.copy(alpha = 0.6f))
+                        ) {
+                            Text(
+                                text = (if (match.isVideo) "▶ " else if (match.isAudio) "♪ " else "🖼 ") + match.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HoloEmerald,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
                         }
                     }
                 }

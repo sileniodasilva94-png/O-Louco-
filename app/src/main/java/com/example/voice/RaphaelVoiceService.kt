@@ -348,7 +348,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     @Volatile
     private var currentSpeechPitch: Float = 0.94f
     @Volatile
-    private var currentSpeechRate: Float = 1.18f
+    private var currentSpeechRate: Float = 1.28f
     @Volatile
     private var pendingCloudRemainder: String = ""
     @Volatile
@@ -1012,6 +1012,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 selectedEngine != KeylessVoiceEngine.ANDROID_LOCAL &&
                 isNetworkAvailable() &&
                 (now >= cloudTtsBackoffUntilMs ||
+                    selectedEngine == KeylessVoiceEngine.VOICERSS ||
                     selectedEngine == KeylessVoiceEngine.ELEVENLABS ||
                     selectedEngine == KeylessVoiceEngine.EDGE_TTS_SERVER)
 
@@ -1019,12 +1020,15 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 val cloudId = "raphael_cloud_${System.currentTimeMillis()}"
                 lastUtteranceId = cloudId
                 val ok = when (selectedEngine) {
+                    KeylessVoiceEngine.VOICERSS -> tryPlayVoiceRss(cleanSpeechText, settings, cloudId)
                     KeylessVoiceEngine.ELEVENLABS -> tryPlayElevenLabs(cleanSpeechText, settings, cloudId)
                     KeylessVoiceEngine.EDGE_TTS_SERVER -> tryPlayNeuralTts(cleanSpeechText, settings.copy(neuralTtsEnabled = true), cloudId)
                     else -> tryPlayKeylessCloudVoice(cleanSpeechText, selectedEngine, cloudId, settings)
                 }
                 if (ok) return@launch
-                if (selectedEngine != KeylessVoiceEngine.ELEVENLABS && selectedEngine != KeylessVoiceEngine.EDGE_TTS_SERVER) {
+                if (selectedEngine != KeylessVoiceEngine.VOICERSS &&
+                    selectedEngine != KeylessVoiceEngine.ELEVENLABS &&
+                    selectedEngine != KeylessVoiceEngine.EDGE_TTS_SERVER) {
                     cloudTtsBackoffUntilMs = System.currentTimeMillis() + 60_000L
                 }
             }
@@ -1044,7 +1048,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             val preferredLocale = localeForTag(settings.languageTag)
             applyBestAvailableTtsLocale(preferredLocale, settings.languageTag, force = false)
             val pitch = settings.voicePitch.coerceIn(0.6f, 1.3f)
-            val rate = settings.voiceRate.coerceIn(0.7f, 1.8f)
+            val rate = settings.voiceRate.coerceIn(0.7f, 1.85f)
             tts?.setPitch(pitch)
             tts?.setSpeechRate(rate)
 
@@ -1093,6 +1097,85 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 rate = rate,
                 statusLabel = "RAPHAEL a responder por voz..."
             )
+        }
+    }
+
+    private suspend fun tryPlayVoiceRss(
+        text: String,
+        settings: RaphaelSettings,
+        uttId: String
+    ): Boolean {
+        val apiKey = settings.voiceRssApiKey.trim()
+        if (apiKey.isEmpty()) return false
+        val maxLen = 360
+        val snippet = text.take(maxLen).trim()
+        if (snippet.isBlank()) return false
+        pendingCloudRemainder = if (text.length > maxLen) text.substring(maxLen).trim() else ""
+
+        val hl = if (settings.languageTag == "pt-BR") "pt-br" else "pt-pt"
+        val encoded = runCatching { URLEncoder.encode(snippet, "UTF-8") }.getOrNull() ?: return false
+        val speedParam = ((settings.voiceRate - 1.0f) * 8f).toInt().coerceIn(-5, 8)
+        val url = "https://api.voicerss.org/?key=${URLEncoder.encode(apiKey, "UTF-8")}&hl=$hl&src=$encoded&c=MP3&f=24khz_16bit_mono&r=$speedParam"
+
+        val audioFile = withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .get()
+                    .build()
+                ttsHttpClient.newCall(req).execute().use { resp ->
+                    val bytes = resp.body?.bytes()
+                    val ct = resp.header("Content-Type").orEmpty()
+                    if (!resp.isSuccessful || bytes == null || bytes.size < 512) return@runCatching null
+                    if (ct.contains("text/plain", ignoreCase = true)) return@runCatching null
+                    val dir = File(cacheDir, "tts").apply { mkdirs() }
+                    val file = File(dir, "voicerss_${System.currentTimeMillis()}.mp3")
+                    FileOutputStream(file).use { it.write(bytes) }
+                    file
+                }
+            }.getOrNull()
+        } ?: return false
+
+        if (uttId != lastUtteranceId) {
+            runCatching { audioFile.delete() }
+            return true
+        }
+
+        return runCatching {
+            releaseRobotPlayer()
+            robotPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                setDataSource(audioFile.absolutePath)
+                setOnCompletionListener { mp ->
+                    runCatching { mp.release() }
+                    if (robotPlayer === mp) robotPlayer = null
+                    runCatching { audioFile.delete() }
+                    if (uttId == lastUtteranceId) handleCloudMediaCompleted(uttId, settings)
+                }
+                setOnErrorListener { mp, _, _ ->
+                    runCatching { mp.release() }
+                    if (robotPlayer === mp) robotPlayer = null
+                    runCatching { audioFile.delete() }
+                    if (uttId == lastUtteranceId) {
+                        speakPlainFallbackRobotic(snippet, settings.voicePitch, settings.voiceRate)
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            RaphaelVoiceBus.update {
+                it.copy(phase = HologramPhase.SPEAKING, statusExplanation = "RAPHAEL a falar (VoiceRSS)...")
+            }
+            true
+        }.getOrElse {
+            runCatching { audioFile.delete() }
+            false
         }
     }
 
@@ -2105,10 +2188,10 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
 
             if (continuousMode) {
                 val backoffMs = when (error) {
-                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
+                    SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1100L
                     SpeechRecognizer.ERROR_NO_MATCH,
-                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 400L
-                    else -> 1000L
+                    SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 220L
+                    else -> 800L
                 }
                 mainHandler.removeCallbacks(pendingRestartRunnable)
                 mainHandler.postDelayed({
