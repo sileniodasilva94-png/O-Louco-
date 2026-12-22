@@ -8,6 +8,6 @@
     <string name="gemini_firebase_notice">Gemini (Firebase AI Logic) não está ativo. A usar modo de demonstração para Gemini; Pollinations e comandos locais estão operacionais.</string>
     <string name="action_channel_name">Atalhos e Tarefas Raphael</string>
     <string name="action_channel_desc">Notificações com atalho imediato quando uma ação é iniciada com o ecrã bloqueado.</string>
-    <string name="accessibility_whatsapp_label">Raphael AI — Envio Rápido WhatsApp</string>
-    <string name="accessibility_whatsapp_description">Usado apenas quando você pede ao Raphael para enviar uma mensagem no WhatsApp: clica em Enviar automaticamente na mensagem preparada e volta ao Raphael. Não lê nem armazena conversas.</string>
+    <string name="accessibility_whatsapp_label">Raphael AI — Automação de Interface (Opcional)</string>
+    <string name="accessibility_whatsapp_description">Ativado apenas por si e executado somente quando pede uma tarefa (ex.: enviar mensagem no WhatsApp, ler botões no ecrã, preencher texto ou clicar num botão). Ignora palavras-passe, permissões do sistema, pagamentos e bancos.</string>
 </resources>

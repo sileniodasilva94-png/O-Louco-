@@ -193,6 +193,52 @@ class RaphaelAI(
             }
         }
 
+        // 0.35 Opt-in Accessibility UI Automation Commands (no root, skips passwords & system dialogs!)
+        val uiAuto = com.example.system.RaphaelUiAutomationEngine
+        if (lowerTrimmed.contains("o que esta no ecra") || lowerTrimmed.contains("o que está no ecrã") ||
+            lowerTrimmed.contains("mapeia o ecra") || lowerTrimmed.contains("mapeia o ecrã") ||
+            lowerTrimmed.contains("mapear ecra") || lowerTrimmed.contains("mapear ecrã") ||
+            lowerTrimmed.contains("botoes no ecra") || lowerTrimmed.contains("botões no ecrã") ||
+            lowerTrimmed.contains("lê o ecrã") || lowerTrimmed.contains("le o ecra")
+        ) {
+            val snap = uiAuto.inspectActiveScreen()
+            memoryRepository.addChatMessage("RAPHAEL", snap.readableSummary, "LEITOR DE ECRÃ", "ACESSIBILIDADE")
+            return OrchestratorOutput(snap.readableSummary, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+        }
+        val uiClickMatch = Regex("(?i)^(?:clica|clicar|toca|tocar|aperta|apertar|pressiona)\\s+(?:no\\s+botao|no\\s+botão|no|na|em)\\s+(.+)$").find(trimmed)
+        if (uiClickMatch != null && forcedAgent == null) {
+            val btnLabel = uiClickMatch.groupValues[1].trim().trim('"', '\'')
+            if (btnLabel.length >= 2) {
+                uiAuto.armSteps(listOf(com.example.system.UiActionStep.ClickLabel(btnLabel)))
+                val msg = "Automação armada: vou procurar e clicar em '$btnLabel' na próxima app em primeiro plano (apenas com Acessibilidade ativa)."
+                memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
+                return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+            }
+        }
+        val uiInputMatch = Regex("(?i)^(?:escreve|escrever|digita|digitar|insere|inserir|preenche|preencher)\\s+[\"']?(.+?)[\"']?\\s+(?:no\\s+campo|na\\s+caixa|em)\\s+(.+)$").find(trimmed)
+        if (uiInputMatch != null && forcedAgent == null) {
+            val content = uiInputMatch.groupValues[1].trim()
+            val targetHint = uiInputMatch.groupValues[2].trim().trim('"', '\'')
+            if (content.isNotBlank()) {
+                uiAuto.armSteps(listOf(com.example.system.UiActionStep.InputText(content, targetHint)))
+                val msg = "Automação armada: vou inserir \"$content\" no campo '$targetHint' (ignora campos de palavra-passe)."
+                memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
+                return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+            }
+        }
+        if (lowerTrimmed == "rola para baixo" || lowerTrimmed == "desce a tela" || lowerTrimmed == "descer ecra") {
+            uiAuto.armSteps(listOf(com.example.system.UiActionStep.Scroll(forward = true)))
+            val msg = "Automação armada: rolar ecrã para baixo."
+            memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
+            return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+        }
+        if (lowerTrimmed == "rola para cima" || lowerTrimmed == "sobe a tela" || lowerTrimmed == "subir ecra") {
+            uiAuto.armSteps(listOf(com.example.system.UiActionStep.Scroll(forward = false)))
+            val msg = "Automação armada: rolar ecrã para cima."
+            memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
+            return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+        }
+
         // 0.5 Direct Play Store / VidMate / Smart Play / App finder intents
         val lowerCmd = trimmed.lowercase()
         val androidCtrl = deviceController as? RaphaelControleAndroid
@@ -446,6 +492,40 @@ class RaphaelAI(
                 }
                 "CALENDARIO" -> actionFeedbacks.add(deviceController.openCalendar().message)
                 "CONFIGURACOES" -> actionFeedbacks.add(deviceController.openSystemSettings(arg1.ifBlank { "main" }).message)
+                "UI_INSPECT" -> {
+                    val snap = com.example.system.RaphaelUiAutomationEngine.inspectActiveScreen()
+                    actionFeedbacks.add(snap.readableSummary)
+                }
+                "UI_CLICK" -> if (rest.isNotBlank()) {
+                    com.example.system.RaphaelUiAutomationEngine.armSteps(
+                        listOf(com.example.system.UiActionStep.ClickLabel(rest))
+                    )
+                    actionFeedbacks.add("Automação armada para clicar em '$rest'.")
+                }
+                "UI_INPUT" -> if (rest.isNotBlank()) {
+                    val inParts = rest.split("|", limit = 2)
+                    val targetHint = if (inParts.size == 2) inParts[0].trim() else ""
+                    val content = if (inParts.size == 2) inParts[1].trim() else inParts[0].trim()
+                    if (content.isNotBlank()) {
+                        com.example.system.RaphaelUiAutomationEngine.armSteps(
+                            listOf(com.example.system.UiActionStep.InputText(content, targetHint))
+                        )
+                        actionFeedbacks.add("Automação armada para preencher campo '${targetHint.ifBlank { "ativo" }}'.")
+                    }
+                }
+                "UI_SCROLL" -> {
+                    val forward = !arg1.equals("up", true) && !arg1.equals("cima", true)
+                    com.example.system.RaphaelUiAutomationEngine.armSteps(
+                        listOf(com.example.system.UiActionStep.Scroll(forward))
+                    )
+                    actionFeedbacks.add("Automação armada para rolar o ecrã.")
+                }
+                "UI_BACK" -> {
+                    com.example.system.RaphaelUiAutomationEngine.armSteps(
+                        listOf(com.example.system.UiActionStep.GoBack)
+                    )
+                    actionFeedbacks.add("Automação armada para voltar atrás.")
+                }
                 "LIGAR" -> if (rest.isNotBlank()) {
                     if (settings.confirmSensitiveActions) {
                         _pendingAction.value = PendingSensitiveAction(

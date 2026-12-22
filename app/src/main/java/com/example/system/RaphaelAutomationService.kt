@@ -107,10 +107,105 @@ class RaphaelAutomationService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var pendingClickRunnable: Runnable? = null
     private var activeRetryCount = 0
+    private var queueRetryCount = 0
+    private var pendingQueueRunnable: Runnable? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        RaphaelUiAutomationEngine.attachService(this)
+    }
+
+    fun triggerPendingQueueNow() {
+        queueRetryCount = 0
+        pendingQueueRunnable?.let { handler.removeCallbacks(it) }
+        val r = Runnable { processNextQueuedUiStep() }
+        pendingQueueRunnable = r
+        handler.postDelayed(r, 320L)
+    }
+
+    private fun processNextQueuedUiStep() {
+        val step = RaphaelUiAutomationEngine.peekNext() ?: return
+        val root = rootInActiveWindow
+        if (root == null) {
+            if (queueRetryCount < 5 && RaphaelUiAutomationEngine.isArmed()) {
+                queueRetryCount++
+                val r = Runnable { processNextQueuedUiStep() }
+                pendingQueueRunnable = r
+                handler.postDelayed(r, 450L)
+            } else {
+                RaphaelUiAutomationEngine.disarm("Nenhuma janela acessível para executar a ação.")
+            }
+            return
+        }
+        val pkg = root.packageName?.toString().orEmpty()
+        if (pkg == packageName) {
+            // Wait until the target external app moves to foreground
+            if (queueRetryCount < 8 && RaphaelUiAutomationEngine.isArmed()) {
+                queueRetryCount++
+                val r = Runnable { processNextQueuedUiStep() }
+                pendingQueueRunnable = r
+                handler.postDelayed(r, 480L)
+            }
+            return
+        }
+        if (RaphaelUiAutomationEngine.isPackageBlocked(pkg)) {
+            RaphaelUiAutomationEngine.disarm("Por segurança, o Raphael não manipula ecrãs protegidos ($pkg).")
+            return
+        }
+        if (!RaphaelUiAutomationEngine.matchesTargetPackage(pkg) && queueRetryCount < 6) {
+            queueRetryCount++
+            val r = Runnable { processNextQueuedUiStep() }
+            pendingQueueRunnable = r
+            handler.postDelayed(r, 480L)
+            return
+        }
+        if (step is UiActionStep.WaitMs) {
+            RaphaelUiAutomationEngine.popNext()
+            queueRetryCount = 0
+            val r = Runnable { processNextQueuedUiStep() }
+            pendingQueueRunnable = r
+            handler.postDelayed(r, step.millis.coerceIn(200L, 4000L))
+            return
+        }
+
+        val (ok, detail) = RaphaelUiAutomationEngine.executeSingleStepOnRoot(this, root, pkg, step)
+        if (ok) {
+            RaphaelUiAutomationEngine.popNext()
+            queueRetryCount = 0
+            val hasMore = RaphaelUiAutomationEngine.peekNext() != null
+            if (hasMore) {
+                val r = Runnable { processNextQueuedUiStep() }
+                pendingQueueRunnable = r
+                handler.postDelayed(r, 420L)
+            } else {
+                RaphaelUiAutomationEngine.emitReport(
+                    UiAutomationReport(true, "Automação concluída", detail, packageName = pkg)
+                )
+            }
+        } else if (queueRetryCount < 4 && RaphaelUiAutomationEngine.isArmed()) {
+            queueRetryCount++
+            val r = Runnable { processNextQueuedUiStep() }
+            pendingQueueRunnable = r
+            handler.postDelayed(r, 500L)
+        } else {
+            RaphaelUiAutomationEngine.disarm(detail)
+        }
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || !WhatsAppAutoSendState.isArmed()) return
+        if (event == null) return
         val pkg = event.packageName?.toString().orEmpty()
+
+        // 1. Run explicit user-armed generic UI steps first if armed
+        if (RaphaelUiAutomationEngine.isArmed() && pkg != packageName) {
+            pendingQueueRunnable?.let { handler.removeCallbacks(it) }
+            val r = Runnable { processNextQueuedUiStep() }
+            pendingQueueRunnable = r
+            handler.postDelayed(r, 340L)
+        }
+
+        // 2. Existing fast WhatsApp auto-send path
+        if (!WhatsAppAutoSendState.isArmed()) return
         if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") return
 
         // Reset burst retry schedule cleanly so WhatsApp finishes rendering the chat & Send icon.
@@ -247,10 +342,13 @@ class RaphaelAutomationService : AccessibilityService() {
 
     override fun onInterrupt() {
         pendingClickRunnable?.let { handler.removeCallbacks(it) }
+        pendingQueueRunnable?.let { handler.removeCallbacks(it) }
     }
 
     override fun onDestroy() {
+        RaphaelUiAutomationEngine.detachService(this)
         pendingClickRunnable?.let { handler.removeCallbacks(it) }
+        pendingQueueRunnable?.let { handler.removeCallbacks(it) }
         super.onDestroy()
     }
 }

@@ -250,6 +250,17 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
         }
+
+        viewModelScope.launch {
+            com.example.system.RaphaelUiAutomationEngine.reports.collect { report ->
+                memoryRepository.addChatMessage(
+                    role = "RAPHAEL",
+                    content = "${report.title}: ${report.message}",
+                    agentTag = if (report.success) "AUTOMAÇÃO UI OK" else "ERRO DE INTERFACE",
+                    providerTag = report.packageName.ifBlank { "ACESSIBILIDADE" }.uppercase()
+                )
+            }
+        }
     }
 
     @Volatile
