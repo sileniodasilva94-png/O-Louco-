@@ -109,7 +109,8 @@ fun AiHubScreen(
     onTestKeylessConnection: () -> Unit,
     onTestVoice: () -> Unit,
     onOpenAndroidTtsSettings: () -> Unit,
-    onSaveVoiceRssKey: (String) -> Unit = {}
+    onSaveVoiceRssKey: (String) -> Unit = {},
+    onSelectRoleProvider: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     var selectedArea by remember { mutableStateOf(KeylessArea.TODAS) }
@@ -250,6 +251,13 @@ fun AiHubScreen(
                 }
             }
 
+            item(key = "agent_role_routing") {
+                AgentRoleRoutingCard(
+                    settings = settings,
+                    onSelectRoleProvider = onSelectRoleProvider
+                )
+            }
+
             areasToDisplay.forEach { area ->
                 // Category visual banner art header
                 item(key = "banner_${area.name}") {
@@ -307,6 +315,92 @@ fun AiHubScreen(
             }
 
             item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun AgentRoleRoutingCard(
+    settings: RaphaelSettings,
+    onSelectRoleProvider: (String, String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val roles = remember(settings) {
+        listOf(
+            Triple("CHAT", "Conversa Principal", settings.chatProvider),
+            Triple("RESEARCH", "Pesquisa Web / Google", settings.researchProvider),
+            Triple("MEDIA", "Criação (Vídeo / Img / Música)", settings.mediaProvider),
+            Triple("ANALYSIS", "Análise (Fotos / Vídeos / Código)", settings.analysisProvider)
+        )
+    }
+    val providerOptions = remember {
+        listOf(
+            "AUTO" to "Automático",
+            AiProviderType.GEMINI_REST.name to "Gemini",
+            AiProviderType.OPENAI.name to "OpenAI",
+            AiProviderType.XAI_GROK.name to "Grok",
+            AiProviderType.GROQ.name to "Groq (Rápido)",
+            AiProviderType.OPENROUTER.name to "OpenRouter",
+            AiProviderType.POLLINATIONS.name to "Sem chave"
+        )
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ESPECIALIZAÇÃO POR FUNÇÃO (MULTI-IA)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Defina qual IA executa Conversa, Pesquisa, Criação e Análise",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier.testTag("toggle_agent_routing_btn")
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (expanded) "Ocultar roteamento" else "Configurar roteamento"
+                    )
+                }
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    roles.forEach { (roleKey, roleTitle, currentVal) ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = roleTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(providerOptions) { (provKey, provLabel) ->
+                                    FilterChip(
+                                        selected = currentVal == provKey,
+                                        onClick = { onSelectRoleProvider(roleKey, provKey) },
+                                        label = { Text(provLabel) },
+                                        modifier = Modifier.testTag("role_${roleKey.lowercase()}_${provKey.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

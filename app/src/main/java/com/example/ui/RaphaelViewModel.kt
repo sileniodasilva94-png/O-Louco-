@@ -261,6 +261,23 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
         }
+
+        // Opt-in important-message learning (passwords/OTPs already stripped inside RaphaelNotificationStore)
+        viewModelScope.launch {
+            com.example.notifications.RaphaelNotificationStore.importantAlerts.collect { alert ->
+                if (!config.currentSettings().autoLearnImportantMessages) return@collect
+                val summary = "${alert.appName} — ${alert.title}: ${alert.text.take(180)}"
+                val existing = memoryRepository.getMemoriesSnapshot()
+                if (existing.none { it.content.equals(summary, ignoreCase = true) }) {
+                    memoryRepository.saveMemory(
+                        category = "MENSAGEM_IMPORTANTE",
+                        title = "${alert.appName}: ${alert.title.take(40)}",
+                        content = summary,
+                        importance = 4
+                    )
+                }
+            }
+        }
     }
 
     @Volatile
@@ -1137,6 +1154,84 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     fun updateConfirmSensitive(confirm: Boolean) {
         viewModelScope.launch { config.updateSettings { it.copy(confirmSensitiveActions = confirm) } }
+    }
+
+    fun updateDoubleClapWake(enabled: Boolean) {
+        viewModelScope.launch {
+            config.updateSettings { it.copy(doubleClapWakeEnabled = enabled) }
+            val current = config.currentSettings()
+            if (enabled && current.continuousListening && deviceController.hasPermission(android.Manifest.permission.RECORD_AUDIO)) {
+                RaphaelVoiceService.startContinuous(context)
+            }
+            _statusToast.value = if (enabled) {
+                "Despertar com palmas duplas ativado!"
+            } else {
+                "Despertar com palmas duplas desativado."
+            }
+        }
+    }
+
+    fun updateAutoLearnImportantMessages(enabled: Boolean) {
+        viewModelScope.launch {
+            config.updateSettings { it.copy(autoLearnImportantMessages = enabled) }
+            _statusToast.value = if (enabled) {
+                "Aprendizagem de mensagens importantes ativada (senhas/OTP sempre ignorados)."
+            } else {
+                "Aprendizagem automática de notificações pausada."
+            }
+        }
+    }
+
+    fun updateCustomSystemRules(rules: String) {
+        viewModelScope.launch {
+            config.updateSettings { it.copy(customSystemRules = rules.trim().take(2500)) }
+            _statusToast.value = "Regras ao vivo do Criador aplicadas imediatamente (memória mantida intacta!)."
+        }
+    }
+
+    fun updateAgentRoleProvider(role: String, providerName: String) {
+        viewModelScope.launch {
+            config.updateSettings { s ->
+                when (role) {
+                    "CHAT" -> s.copy(chatProvider = providerName)
+                    "RESEARCH" -> s.copy(researchProvider = providerName)
+                    "AUTOMATION" -> s.copy(automationProvider = providerName)
+                    "MEDIA" -> s.copy(mediaProvider = providerName)
+                    "ANALYSIS" -> s.copy(analysisProvider = providerName)
+                    else -> s
+                }
+            }
+            _statusToast.value = "IA especializada atualizada para $role → $providerName."
+        }
+    }
+
+    fun exportFullJsonBackup() {
+        viewModelScope.launch {
+            val all = memoryRepository.getMemoriesSnapshot()
+            val s = config.currentSettings()
+            val json = org.json.JSONObject().apply {
+                put("app", "RAPHAEL AI 1988004")
+                put("version", "4.1")
+                put("exportedAtMs", System.currentTimeMillis())
+                put("customSystemRules", s.customSystemRules)
+                val memArr = org.json.JSONArray()
+                all.forEach { m ->
+                    memArr.put(
+                        org.json.JSONObject().apply {
+                            put("category", m.category)
+                            put("title", m.title)
+                            put("content", m.content)
+                            put("importance", m.importance)
+                        }
+                    )
+                }
+                put("memories", memArr)
+            }.toString(2)
+            val res = withContext(Dispatchers.IO) {
+                RaphaelToolbox.exportTextFileAndShare(context, "raphael_backup_v4_1.json", json)
+            }
+            _statusToast.value = res.message
+        }
     }
 
     fun updateRoboticVoice(enabled: Boolean) {

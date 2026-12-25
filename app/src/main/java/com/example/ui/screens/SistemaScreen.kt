@@ -135,7 +135,13 @@ fun SistemaScreen(
     onCheckRemoteBlocklistNow: () -> Unit = {},
     onSetLocalCopyBlocked: (Boolean) -> Unit = {},
     onRequestEssentialPermissions: () -> Unit = {},
-    onPickMediaFolder: () -> Unit = {}
+    onPickMediaFolder: () -> Unit = {},
+    voiceState: com.example.voice.VoiceEngineState = com.example.voice.VoiceEngineState(),
+    onUpdateDoubleClapWake: (Boolean) -> Unit = {},
+    onUpdateAutoLearnImportantMessages: (Boolean) -> Unit = {},
+    onUpdateCustomSystemRules: (String) -> Unit = {},
+    onExportJsonBackup: () -> Unit = {},
+    onTestMicNow: () -> Unit = {}
 ) {
     var section by remember { mutableStateOf(SistemaSection.MEMORIA) }
 
@@ -241,7 +247,15 @@ fun SistemaScreen(
                     onUpdateVoiceCaptureMode = onUpdateVoiceCaptureMode,
                     onUpdatePalette = onUpdatePalette,
                     onUpdateConfirmSensitive = onUpdateConfirmSensitive,
-                    onUpdateShowInstallBanner = onUpdateShowInstallBanner
+                    onUpdateShowInstallBanner = onUpdateShowInstallBanner,
+                    voiceState = voiceState,
+                    creatorVerified = creatorSecurityState.creatorVerified,
+                    onUpdateDoubleClapWake = onUpdateDoubleClapWake,
+                    onUpdateAutoLearnImportantMessages = onUpdateAutoLearnImportantMessages,
+                    onUpdateCustomSystemRules = onUpdateCustomSystemRules,
+                    onExportJsonBackup = onExportJsonBackup,
+                    onRequestCreatorUnlock = onRequestCreatorUnlock,
+                    onTestMicNow = onTestMicNow
                 )
             }
         }
@@ -739,7 +753,14 @@ private fun PermissionsSubView(
         add(Triple("Leitura & Resposta Rápida de Notificações (WhatsApp)", deviceController.isNotificationListenerEnabled()) {
             onExecute { deviceController.openNotificationAccessSettings() }
         })
-        add(Triple("Envio Rápido WhatsApp — Acessibilidade (Novos Chats)", deviceController.isWhatsAppAutoSendEnabled()) {
+        val accSettingOn = deviceController.isWhatsAppAutoSendEnabled()
+        val accLive = com.example.system.RaphaelUiAutomationEngine.isConnected()
+        val accLabel = when {
+            accLive -> "Automação & Envio WhatsApp (CONECTADO AO VIVO)"
+            accSettingOn -> "Automação & Envio WhatsApp (Desligue e religue nas Definições)"
+            else -> "Automação & Envio Rápido WhatsApp (Acessibilidade)"
+        }
+        add(Triple(accLabel, accLive) {
             onExecute { deviceController.openWhatsAppAutoSendSettings() }
         })
         add(Triple("Pasta de Vídeos, Animes & Músicas (SAF)", settings.savedMediaTreeUri.isNotBlank()) {

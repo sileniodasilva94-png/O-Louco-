@@ -80,6 +80,8 @@ object RaphaelUiAutomationEngine {
 
     fun isServiceEnabled(context: Context): Boolean = WhatsAppAutoSendState.isServiceEnabled(context)
 
+    fun isConnected(): Boolean = serviceRef?.get() != null
+
     fun isPackageBlocked(pkg: String): Boolean {
         val lower = pkg.lowercase(Locale.ROOT)
         if (lower in BLOCKED_PACKAGES) return true

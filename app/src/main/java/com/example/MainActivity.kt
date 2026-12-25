@@ -433,7 +433,8 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                     viewModel.speakText("Sistemas online, ${settings.userTitle}. Todos os motores do Raphael estão prontos.")
                                 },
                                 onOpenAndroidTtsSettings = viewModel::openAndroidTtsSettings,
-                                onSaveVoiceRssKey = viewModel::saveVoiceRssApiKey
+                                onSaveVoiceRssKey = viewModel::saveVoiceRssApiKey,
+                                onSelectRoleProvider = viewModel::updateAgentRoleProvider
                             )
                         }
 
@@ -627,7 +628,17 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onCheckRemoteBlocklistNow = viewModel::checkRemoteBlocklistNow,
                                 onSetLocalCopyBlocked = viewModel::setLocalCopyBlocked,
                                 onRequestEssentialPermissions = requestEssentialPermissions,
-                                onPickMediaFolder = { mediaFolderPickerLauncher.launch(null) }
+                                onPickMediaFolder = { mediaFolderPickerLauncher.launch(null) },
+                                voiceState = voiceState,
+                                onUpdateDoubleClapWake = viewModel::updateDoubleClapWake,
+                                onUpdateAutoLearnImportantMessages = viewModel::updateAutoLearnImportantMessages,
+                                onUpdateCustomSystemRules = viewModel::updateCustomSystemRules,
+                                onExportJsonBackup = viewModel::exportFullJsonBackup,
+                                onTestMicNow = {
+                                    viewModel.onHologramTapped(hasMicPermission) {
+                                        singlePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
                             )
                         }
                     }

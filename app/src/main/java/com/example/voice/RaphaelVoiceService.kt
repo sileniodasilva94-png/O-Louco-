@@ -89,6 +89,9 @@ data class VoiceEngineState(
     val wakeWordActive: Boolean = false,
     val audioLevel: Float = 0f,
     val partialTranscript: String = "",
+    val activeEngineName: String = "Nenhum",
+    val lastErrorLabel: String = "",
+    val lastHeardTranscript: String = "",
     val statusExplanation: String = "Núcleo vocal independente pronto. Toque no holograma ou fale."
 )
 
@@ -166,6 +169,34 @@ object RaphaelVoiceBus {
             if (hits * 100 / words.size >= 75) return true
         }
         return false
+    }
+
+    fun resetForDirectMicTap() {
+        synchronized(this) {
+            isProcessingCommand = false
+            processingStartedAtMs = 0L
+            lastEmittedNormalized = ""
+            lastEmittedAtMs = 0L
+        }
+        _state.value = _state.value.copy(
+            lastErrorLabel = "",
+            partialTranscript = ""
+        )
+    }
+
+    fun speechErrorLabel(errorCode: Int): String = when (errorCode) {
+        SpeechRecognizer.ERROR_AUDIO -> "Erro de áudio (mic ocupado por outra app)"
+        SpeechRecognizer.ERROR_CLIENT -> "Erro interno do reconhecedor Android"
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Permissão de microfone recusada"
+        SpeechRecognizer.ERROR_NETWORK -> "Sem rede para voz online"
+        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Tempo de rede esgotado"
+        SpeechRecognizer.ERROR_NO_MATCH -> "Nenhuma fala reconhecida"
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Reconhecedor ocupado"
+        SpeechRecognizer.ERROR_SERVER -> "Erro no servidor de voz"
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Silêncio detetado"
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "Idioma não suportado"
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Idioma indisponível offline"
+        else -> "Código de voz #$errorCode"
     }
 
     fun isProcessing(): Boolean {
@@ -392,9 +423,13 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     @Volatile
     private var cachedWakeWordEnabled = false
     @Volatile
+    private var cachedDoubleClapEnabled = false
+    @Volatile
     private var speechLangFallbackActive = false
     @Volatile
     private var voskFailedThisSession = false
+    private val doubleClapDetector = DoubleClapDetector()
+    private var recognizerReadyTimeoutJob: Job? = null
     private var audioMonitorJob: Job? = null
     private var voskJob: Job? = null
 
@@ -449,6 +484,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             val s = config.currentSettings()
             continuousMode = s.continuousListening
             cachedWakeWordEnabled = s.wakeWordEnabled
+            cachedDoubleClapEnabled = s.doubleClapWakeEnabled
         }
         startMicKeepAliveWatchdog()
     }
@@ -471,6 +507,9 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 userPausedListening = false
                 pausedForDialog = false
                 directPushToTalk = true
+                lastRecognizerNormalized = ""
+                lastVoskNormalized = ""
+                RaphaelVoiceBus.resetForDirectMicTap()
                 stopSpeakingInternal()
                 serviceScope.launch {
                     val keepAlwaysOn = config.currentSettings().continuousListening
@@ -1522,6 +1561,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         startEnginesJob = serviceScope.launch {
             val settings = config.currentSettings()
             cachedWakeWordEnabled = settings.wakeWordEnabled
+            cachedDoubleClapEnabled = settings.doubleClapWakeEnabled
             if (!isActive || isSpeakingNow || userPausedListening) return@launch
             val online = isNetworkAvailable() && !settings.offlineAiMode
             val voskModelId = VoskOfflineSpeechManager.firstAvailableModelId(applicationContext, settings.voskModelId)
@@ -1538,31 +1578,31 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 firebaseReady && online
 
             if (shouldUseVosk) {
-                stopSystemRecognizerOnly()
+                stopSystemRecognizerSync()
                 audioMonitorJob?.cancel()
                 audioMonitorJob = null
-                delay(120L)
+                delay(150L)
                 startVoskOfflineEngine(forceRestart, voskModelId!!)
             } else if (preferAudioRecord) {
                 voskJob?.cancel()
                 voskJob = null
-                stopSystemRecognizerOnly()
-                delay(120L)
+                stopSystemRecognizerSync()
+                delay(150L)
                 startIndependentContinuousAudioEngine(forceRestart)
             } else if (recognizerAvailable) {
                 voskJob?.cancel()
                 voskJob = null
                 audioMonitorJob?.cancel()
                 audioMonitorJob = null
-                delay(120L)
+                delay(150L)
                 val effectiveLang = if (speechLangFallbackActive) "pt-BR" else settings.languageTag
                 // Only force offline STT when user explicitly enabled Offline Mode (prevents silent ERROR_NETWORK on Wi-Fi/hotspot!)
                 startOfflineSystemRecognizerLoop(forceRestart, effectiveLang, preferOffline = settings.offlineAiMode)
             } else if (firebaseReady && online) {
                 voskJob?.cancel()
                 voskJob = null
-                stopSystemRecognizerOnly()
-                delay(120L)
+                stopSystemRecognizerSync()
+                delay(150L)
                 startIndependentContinuousAudioEngine(forceRestart)
             } else {
                 RaphaelVoiceBus.update {
@@ -1570,7 +1610,9 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                         phase = HologramPhase.SUSPENDED,
                         isMicrophoneActive = false,
                         usingVoskOffline = false,
-                        statusExplanation = "Baixe o motor de Voz Offline Própria (Vosk ~31 MB) no painel Offline para falar sem internet."
+                        activeEngineName = "Indisponível",
+                        lastErrorLabel = "Nenhum motor de voz pronto",
+                        statusExplanation = "Baixe o motor de Voz Offline Própria (Vosk ~31 MB) no painel Offline ou ative o Reconhecimento de Voz do Google."
                     )
                 }
             }
@@ -1664,7 +1706,17 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     }
                     val rms = sqrt(sumSq / read)
                     val normalized = (rms / 5500.0).toFloat().coerceIn(0f, 1f)
-                    RaphaelVoiceBus.update { it.copy(audioLevel = normalized) }
+                    RaphaelVoiceBus.update { it.copy(audioLevel = normalized, activeEngineName = "AudioRecord + IA") }
+
+                    if (cachedDoubleClapEnabled && !inSpeech && doubleClapDetector.onFrame(rms, System.currentTimeMillis())) {
+                        directPushToTalk = true
+                        RaphaelVoiceBus.update {
+                            it.copy(
+                                phase = HologramPhase.LISTENING,
+                                statusExplanation = "Palma dupla detetada! A ouvir o seu comando..."
+                            )
+                        }
+                    }
 
                     val startThreshold = max(ambientRms * 2.4, 520.0)
                     val keepThreshold = max(ambientRms * 1.55, 360.0)
@@ -1883,17 +1935,37 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 }
                 isRecognizerActive = true
                 lastMicActivityAtMs = System.currentTimeMillis()
+                recognizerReadyTimeoutJob?.cancel()
+                recognizerReadyTimeoutJob = serviceScope.launch {
+                    delay(4500L)
+                    if (myGen == engineGeneration.get() && isRecognizerActive && !isSpeakingNow && !userPausedListening) {
+                        isRecognizerActive = false
+                        runCatching {
+                            speechRecognizer?.cancel()
+                            speechRecognizer?.destroy()
+                            speechRecognizer = null
+                        }
+                        RaphaelVoiceBus.update {
+                            it.copy(
+                                activeEngineName = "Android Speech",
+                                lastErrorLabel = "Sem resposta do mic — a reiniciar..."
+                            )
+                        }
+                        if (continuousMode) scheduleMicRestart(300L)
+                    }
+                }
                 speechRecognizer?.startListening(intent)
-                val modeDesc = if (preferOffline) "Escuta offline ativa (sempre ativa)." else "Escuta contínua sempre ativa."
+                val modeDesc = if (preferOffline) "Escuta offline ativa ($languageTag)." else "Escuta contínua ativa ($languageTag)."
                 RaphaelVoiceBus.update {
                     it.copy(
                         phase = HologramPhase.LISTENING,
                         isMicrophoneActive = true,
                         usingIndependentAudioCore = false,
+                        activeEngineName = "Android Speech ($languageTag)",
                         statusExplanation = modeDesc
                     )
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 isRecognizerActive = false
                 runCatching {
                     speechRecognizer?.destroy()
@@ -2055,7 +2127,17 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     }
                     val rms = sqrt(sumSq / read)
                     val level = (rms / 5000.0).toFloat().coerceIn(0f, 1f)
-                    RaphaelVoiceBus.update { it.copy(audioLevel = level) }
+                    RaphaelVoiceBus.update { it.copy(audioLevel = level, activeEngineName = "Vosk Offline (${spec.shortLabel})") }
+
+                    if (cachedDoubleClapEnabled && doubleClapDetector.onFrame(rms, System.currentTimeMillis())) {
+                        directPushToTalk = true
+                        RaphaelVoiceBus.update {
+                            it.copy(
+                                phase = HologramPhase.LISTENING,
+                                statusExplanation = "Palma dupla detetada! Fale o seu comando..."
+                            )
+                        }
+                    }
 
                     val finalized = recognizer.acceptWaveForm(byteBuffer, read * 2)
                     if (finalized && myGen == engineGeneration.get()) {
@@ -2076,6 +2158,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                                 if (!isDup && !RaphaelVoiceBus.isEchoOfLastSpeech(finalText)) {
                                     lastVoskNormalized = normKey
                                     lastVoskAtMs = nowMs
+                                    RaphaelVoiceBus.update { it.copy(lastHeardTranscript = finalText, lastErrorLabel = "") }
                                     RaphaelVoiceBus.emitCommand(RecognizedCommandEvent(finalText, fromWakeWord = hasWake))
                                 }
                                 if (!continuousMode || userPausedListening) break
@@ -2132,15 +2215,26 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun stopSystemRecognizerOnly() {
-        mainHandler.post {
-            isRecognizerActive = false
+    private fun stopSystemRecognizerSync() {
+        recognizerReadyTimeoutJob?.cancel()
+        recognizerReadyTimeoutJob = null
+        isRecognizerActive = false
+        val runnable = Runnable {
             runCatching {
                 speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
                 speechRecognizer = null
             }
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runnable.run()
+        } else {
+            mainHandler.postAtFrontOfQueue(runnable)
+        }
+    }
+
+    private fun stopSystemRecognizerOnly() {
+        stopSystemRecognizerSync()
     }
 
     private fun pauseAllAudioCaptureForSpeech() {
@@ -2191,7 +2285,10 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     private fun createOfflineRecognitionListener(myGen: Long) = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             if (myGen == engineGeneration.get()) {
+                recognizerReadyTimeoutJob?.cancel()
+                recognizerReadyTimeoutJob = null
                 lastMicActivityAtMs = System.currentTimeMillis()
+                RaphaelVoiceBus.update { it.copy(lastErrorLabel = "", isMicrophoneActive = true) }
             }
         }
 
@@ -2241,6 +2338,12 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 speechRecognizer = null
             }
 
+            recognizerReadyTimeoutJob?.cancel()
+            recognizerReadyTimeoutJob = null
+            val errLabel = RaphaelVoiceBus.speechErrorLabel(error)
+            if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                RaphaelVoiceBus.update { it.copy(lastErrorLabel = errLabel, statusExplanation = errLabel) }
+            }
             if (continuousMode) {
                 val backoffMs = when (error) {
                     SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 900L
@@ -2299,6 +2402,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     ) {
                         lastRecognizerNormalized = normKey
                         lastRecognizerAtMs = nowMs
+                        RaphaelVoiceBus.update { it.copy(lastHeardTranscript = finalText, lastErrorLabel = "") }
                         RaphaelVoiceBus.emitCommand(RecognizedCommandEvent(finalText, fromWakeWord = hasWake))
                     }
                     if (continuousMode && !userPausedListening && !isSpeakingNow) {
@@ -2367,9 +2471,9 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             .build()
 
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED
+            val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 if (hasMic) {
                     startForeground(
                         NOTIFICATION_ID,
@@ -2377,10 +2481,24 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                     )
                 } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
+                    )
                 }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasMic) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
             } else {
                 startForeground(NOTIFICATION_ID, notification)
+            }
+        }.onFailure { err ->
+            RaphaelVoiceBus.update {
+                it.copy(lastErrorLabel = "Aviso serviço: ${err.javaClass.simpleName}")
             }
         }
     }

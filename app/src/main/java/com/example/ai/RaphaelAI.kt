@@ -195,6 +195,12 @@ class RaphaelAI(
 
         // 0.35 Opt-in Accessibility UI Automation Commands (no root, skips passwords & system dialogs!)
         val uiAuto = com.example.system.RaphaelUiAutomationEngine
+        val strippedForUi = trimmed
+            .replace(Regex("(?i)^(?:ei|oi|olá|ola)?\\s*(?:raphael|rafael|rapha|rafa)[,\\s]+"), "")
+            .replace(Regex("(?i)^(?:por\\s+favor|podes?|pode|vais?|vai|quero\\s+que)\\s+"), "")
+            .trim()
+        val lowerStrippedUi = strippedForUi.lowercase()
+
         if (lowerTrimmed.contains("o que esta no ecra") || lowerTrimmed.contains("o que está no ecrã") ||
             lowerTrimmed.contains("mapeia o ecra") || lowerTrimmed.contains("mapeia o ecrã") ||
             lowerTrimmed.contains("mapear ecra") || lowerTrimmed.contains("mapear ecrã") ||
@@ -205,34 +211,78 @@ class RaphaelAI(
             memoryRepository.addChatMessage("RAPHAEL", snap.readableSummary, "LEITOR DE ECRÃ", "ACESSIBILIDADE")
             return OrchestratorOutput(snap.readableSummary, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
         }
-        val uiClickMatch = Regex("(?i)^(?:clica|clicar|toca|tocar|aperta|apertar|pressiona)\\s+(?:no\\s+botao|no\\s+botão|no|na|em)\\s+(.+)$").find(trimmed)
-        if (uiClickMatch != null && forcedAgent == null) {
-            val btnLabel = uiClickMatch.groupValues[1].trim().trim('"', '\'')
-            if (btnLabel.length >= 2) {
-                uiAuto.armSteps(listOf(com.example.system.UiActionStep.ClickLabel(btnLabel)))
-                val msg = "Automação armada: vou procurar e clicar em '$btnLabel' na próxima app em primeiro plano (apenas com Acessibilidade ativa)."
+
+        // Chained command: "abre [app] e clica em [botão]"
+        val openAndClickMatch = Regex(
+            "(?i)^(?:abre|abrir)\\s+(?:o\\s+|a\\s+)?(.+?)\\s+e\\s+(?:clica|clicar|toca|tocar|aperta|pressiona)\\s+(?:no\\s+botao|no\\s+botão|no|na|em)\\s+(.+)$"
+        ).find(strippedForUi)
+        if (openAndClickMatch != null && forcedAgent == null) {
+            val appName = openAndClickMatch.groupValues[1].trim()
+            val btnLabel = openAndClickMatch.groupValues[2].trim().trim('"', '\'')
+            val androidCtrlUi = deviceController as? RaphaelControleAndroid
+            if (!uiAuto.isConnected()) {
+                val msg = "O serviço de Acessibilidade do Raphael ainda não está ligado em segundo plano. Vá a Sistema > Permissões, ative 'Raphael AI — Automação Assistida' (ou desligue e religue se atualizou o app)."
+                memoryRepository.addChatMessage("RAPHAEL", msg, "ACESSIBILIDADE", "AVISO")
+                return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+            }
+            if (androidCtrlUi != null && btnLabel.length >= 2) {
+                uiAuto.armSteps(
+                    steps = listOf(
+                        com.example.system.UiActionStep.WaitMs(1100L),
+                        com.example.system.UiActionStep.ClickLabel(btnLabel)
+                    ),
+                    ttlMs = 26_000L
+                )
+                val openRes = androidCtrlUi.openAppByNameOrPackage(appName)
+                val msg = if (openRes.success) {
+                    "A abrir $appName e a procurar o botão '$btnLabel' para clicar automaticamente."
+                } else {
+                    uiAuto.disarm()
+                    openRes.message
+                }
                 memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
                 return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
             }
         }
-        val uiInputMatch = Regex("(?i)^(?:escreve|escrever|digita|digitar|insere|inserir|preenche|preencher)\\s+[\"']?(.+?)[\"']?\\s+(?:no\\s+campo|na\\s+caixa|em)\\s+(.+)$").find(trimmed)
+
+        val uiClickMatch = Regex("(?i)^(?:clica|clicar|toca|tocar|aperta|apertar|pressiona)\\s+(?:no\\s+botao|no\\s+botão|no|na|em)\\s+(.+)$").find(strippedForUi)
+        if (uiClickMatch != null && forcedAgent == null) {
+            val btnLabel = uiClickMatch.groupValues[1].trim().trim('"', '\'')
+            if (btnLabel.length >= 2) {
+                if (!uiAuto.isConnected()) {
+                    val msg = "Serviço de Acessibilidade desligado ou desconectado. Ative em Sistema > Permissões > 'Raphael AI' (desligue e religue se reinstalou)."
+                    memoryRepository.addChatMessage("RAPHAEL", msg, "ACESSIBILIDADE", "AVISO")
+                    return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+                }
+                uiAuto.armSteps(listOf(com.example.system.UiActionStep.ClickLabel(btnLabel)))
+                val msg = "Automação armada: mude para a aplicação alvo que eu procuro e clico em '$btnLabel' (ou diga 'abre [app] e clica em $btnLabel')."
+                memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
+                return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+            }
+        }
+        val uiInputMatch = Regex("(?i)^(?:escreve|escrever|digita|digitar|insere|inserir|preenche|preencher)\\s+[\"']?(.+?)[\"']?\\s+(?:no\\s+campo|na\\s+caixa|em)\\s+(.+)$").find(strippedForUi)
         if (uiInputMatch != null && forcedAgent == null) {
             val content = uiInputMatch.groupValues[1].trim()
             val targetHint = uiInputMatch.groupValues[2].trim().trim('"', '\'')
             if (content.isNotBlank()) {
+                if (!uiAuto.isConnected()) {
+                    val msg = "Serviço de Acessibilidade desligado. Ative em Sistema > Permissões para preencher campos."
+                    memoryRepository.addChatMessage("RAPHAEL", msg, "ACESSIBILIDADE", "AVISO")
+                    return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+                }
                 uiAuto.armSteps(listOf(com.example.system.UiActionStep.InputText(content, targetHint)))
                 val msg = "Automação armada: vou inserir \"$content\" no campo '$targetHint' (ignora campos de palavra-passe)."
                 memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
                 return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
             }
         }
-        if (lowerTrimmed == "rola para baixo" || lowerTrimmed == "desce a tela" || lowerTrimmed == "descer ecra") {
+        if (lowerStrippedUi == "rola para baixo" || lowerStrippedUi == "desce a tela" || lowerStrippedUi == "descer ecra") {
             uiAuto.armSteps(listOf(com.example.system.UiActionStep.Scroll(forward = true)))
             val msg = "Automação armada: rolar ecrã para baixo."
             memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
             return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
         }
-        if (lowerTrimmed == "rola para cima" || lowerTrimmed == "sobe a tela" || lowerTrimmed == "subir ecra") {
+        if (lowerStrippedUi == "rola para cima" || lowerStrippedUi == "sobe a tela" || lowerStrippedUi == "subir ecra") {
             uiAuto.armSteps(listOf(com.example.system.UiActionStep.Scroll(forward = false)))
             val msg = "Automação armada: rolar ecrã para cima."
             memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")

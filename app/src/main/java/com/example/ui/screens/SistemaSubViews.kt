@@ -37,8 +37,20 @@ import com.example.config.AiProviderType
 import com.example.config.HologramThemePalette
 import com.example.config.RaphaelSettings
 import com.example.config.VoiceCaptureMode
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.HoloPanelBorder
 import com.example.ui.theme.ElevatedHoloSurface
+import com.example.ui.theme.HoloAmber
+import com.example.ui.theme.HoloEmerald
+import com.example.voice.VoiceEngineState
 
 @Composable
 fun SettingsSubView(
@@ -54,7 +66,15 @@ fun SettingsSubView(
     onUpdateVoiceCaptureMode: (VoiceCaptureMode) -> Unit,
     onUpdatePalette: (HologramThemePalette) -> Unit,
     onUpdateConfirmSensitive: (Boolean) -> Unit,
-    onUpdateShowInstallBanner: (Boolean) -> Unit
+    onUpdateShowInstallBanner: (Boolean) -> Unit,
+    voiceState: VoiceEngineState = VoiceEngineState(),
+    creatorVerified: Boolean = false,
+    onUpdateDoubleClapWake: (Boolean) -> Unit = {},
+    onUpdateAutoLearnImportantMessages: (Boolean) -> Unit = {},
+    onUpdateCustomSystemRules: (String) -> Unit = {},
+    onExportJsonBackup: () -> Unit = {},
+    onRequestCreatorUnlock: () -> Unit = {},
+    onTestMicNow: () -> Unit = {}
 ) {
     var pollKey by remember(settings.pollinationsApiKey) { mutableStateOf(settings.pollinationsApiKey) }
     var pollTextModel by remember(settings.pollinationsTextModel) { mutableStateOf(settings.pollinationsTextModel) }
@@ -67,6 +87,7 @@ fun SettingsSubView(
 
     var pitch by remember(settings.voicePitch) { mutableFloatStateOf(settings.voicePitch) }
     var rate by remember(settings.voiceRate) { mutableFloatStateOf(settings.voiceRate) }
+    var liveRulesText by remember(settings.customSystemRules) { mutableStateOf(settings.customSystemRules) }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -328,13 +349,135 @@ fun SettingsSubView(
                         valueRange = 0.70f..1.85f
                     )
 
-                    Text("Tema & cor geográfica / holográfica", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Despertar com Palmas Duplas (2 palmas)", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = settings.doubleClapWakeEnabled,
+                            onCheckedChange = onUpdateDoubleClapWake,
+                            modifier = Modifier.testTag("double_clap_wake_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Aprender mensagens importantes (ignora senhas/OTP)", modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = settings.autoLearnImportantMessages,
+                            onCheckedChange = onUpdateAutoLearnImportantMessages,
+                            modifier = Modifier.testTag("auto_learn_msgs_switch")
+                        )
+                    }
+
+                    // Live Mic Diagnostic Card
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, if (voiceState.isMicrophoneActive) HoloEmerald.copy(alpha = 0.6f) else HoloAmber.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "DIAGNÓSTICO DE MICROFONE AO VIVO",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (voiceState.isMicrophoneActive) HoloEmerald else HoloAmber
+                            )
+                            Text("Motor ativo: ${voiceState.activeEngineName}", style = MaterialTheme.typography.bodySmall)
+                            Text("Estado: ${voiceState.statusExplanation}", style = MaterialTheme.typography.bodySmall)
+                            if (voiceState.lastHeardTranscript.isNotBlank()) {
+                                Text("Última fala ouvida: \"${voiceState.lastHeardTranscript}\"", style = MaterialTheme.typography.bodySmall, color = HoloEmerald)
+                            }
+                            if (voiceState.lastErrorLabel.isNotBlank()) {
+                                Text("Último erro: ${voiceState.lastErrorLabel}", style = MaterialTheme.typography.bodySmall, color = HoloAmber)
+                            }
+                            LinearProgressIndicator(
+                                progress = { voiceState.audioLevel.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
+                            )
+                            OutlinedButton(
+                                onClick = onTestMicNow,
+                                modifier = Modifier.fillMaxWidth().testTag("test_mic_diagnostic_btn")
+                            ) {
+                                Text("Testar Microfone Agora")
+                            }
+                        }
+                    }
+
+                    // Creator Live Rules Editor (instant behavior update WITHOUT wiping memory!)
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "ATUALIZAR REGRAS AO VIVO (CRIADOR 1988004)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Edite instruções e comportamentos do Raphael instantaneamente sem reinstalar nem apagar a memória. Nota: atualizar o APK por cima da versão anterior também preserva a memória local.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (creatorVerified) {
+                                OutlinedTextField(
+                                    value = liveRulesText,
+                                    onValueChange = { liveRulesText = it },
+                                    label = { Text("Comandos / diretrizes personalizadas do Criador") },
+                                    placeholder = { Text("Ex.: Responde sempre de forma curta e direta; prioriza fontes em português...") },
+                                    minLines = 3,
+                                    maxLines = 6,
+                                    modifier = Modifier.fillMaxWidth().testTag("creator_live_rules_input")
+                                )
+                                Button(
+                                    onClick = { onUpdateCustomSystemRules(liveRulesText) },
+                                    modifier = Modifier.fillMaxWidth().testTag("save_creator_live_rules_btn")
+                                ) {
+                                    Text("Aplicar Regras Imediatamente")
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = onRequestCreatorUnlock,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Desbloquear com Código do Criador")
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onExportJsonBackup,
+                                modifier = Modifier.fillMaxWidth().testTag("export_json_backup_btn")
+                            ) {
+                                Text("Exportar Backup JSON (Memória + Regras)")
+                            }
+                        }
+                    }
+
+                    Text("Temas & Paletas Holográficas (${HologramThemePalette.entries.size})", style = MaterialTheme.typography.titleMedium)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(HologramThemePalette.entries) { palette ->
+                            val swatchColor = remember(palette.hex) {
+                                runCatching { Color(android.graphics.Color.parseColor(palette.hex)) }
+                                    .getOrDefault(Color(0xFF00D9FF))
+                            }
                             FilterChip(
                                 selected = settings.hologramPalette == palette,
                                 onClick = { onUpdatePalette(palette) },
-                                label = { Text(palette.label) }
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor)
+                                    )
+                                },
+                                label = { Text(palette.label) },
+                                modifier = Modifier.testTag("theme_chip_${palette.name.lowercase()}")
                             )
                         }
                     }

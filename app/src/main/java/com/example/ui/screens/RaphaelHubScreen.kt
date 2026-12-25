@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -77,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -225,7 +227,7 @@ fun RaphaelHubScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "1988004 • v4.0 • ${settings.userTitle}",
+                        text = "1988004 • v4.1 • ${settings.userTitle}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -679,180 +681,239 @@ fun RaphaelHubScreen(
                 }
             }
 
-            // Voice-First + Reliable Backup Voice Dialog + Text Input Bar
+            // ChatGPT-style 2-row multi-line composer: spacious writing area + clean tool bar below
             Surface(
-                color = DeepSpaceSurface.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, HoloPanelBorder),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Surface(
-                        onClick = onTapHologram,
-                        shape = CircleShape,
-                        color = when (voiceState.phase) {
-                            HologramPhase.LISTENING -> HoloEmerald.copy(alpha = 0.22f)
-                            HologramPhase.SPEAKING -> HoloCrimson.copy(alpha = 0.22f)
-                            else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                        },
-                        border = BorderStroke(
-                            1.5.dp,
-                            when (voiceState.phase) {
-                                HologramPhase.LISTENING -> HoloEmerald
-                                HologramPhase.SPEAKING -> HoloCrimson
-                                else -> MaterialTheme.colorScheme.primary
-                            }
-                        ),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("voice_action_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = when (voiceState.phase) {
-                                    HologramPhase.SPEAKING -> Icons.Default.VolumeOff
-                                    HologramPhase.LISTENING -> Icons.Default.StopCircle
-                                    else -> Icons.Default.Mic
-                                },
-                                contentDescription = when (voiceState.phase) {
-                                    HologramPhase.SPEAKING -> "Interromper fala"
-                                    HologramPhase.LISTENING -> "Parar escuta"
-                                    else -> "Falar com Raphael"
-                                },
-                                tint = when (voiceState.phase) {
-                                    HologramPhase.LISTENING -> HoloEmerald
-                                    HologramPhase.SPEAKING -> HoloCrimson
-                                    else -> MaterialTheme.colorScheme.primary
-                                }
+                    if (voiceState.lastErrorLabel.isNotBlank()) {
+                        Surface(
+                            color = HoloAmber.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, HoloAmber.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Mic (${voiceState.activeEngineName}): ${voiceState.lastErrorLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HoloAmber,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
 
-                    // Backup voice button: uses Vosk offline directly when ready, or system voice dialog
-                    IconButton(
-                        onClick = {
-                            if (settings.offlineAiMode || voskState.installedModelIds.isNotEmpty()) {
-                                onTapHologram()
-                            } else {
-                                onPauseMicForDialog()
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, settings.languageTag)
-                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Raphael (ex.: abrir WhatsApp, conta uma piada)...")
-                                }
-                                runCatching { voiceIntentLauncher.launch(intent) }
-                                    .onFailure {
-                                        onResumeMicAfterDialog()
-                                        onOpenOfflineScreen()
-                                    }
-                            }
-                        },
-                        modifier = Modifier.testTag("voice_intent_backup_button")
+                    // Row 1: Full-width comfortable multi-line text composer + Send button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.RecordVoiceOver,
-                            contentDescription = if (voskState.installedModelIds.isNotEmpty()) "Falar offline com Vosk" else "Ditado de voz alternativo",
-                            tint = if (voskState.installedModelIds.isNotEmpty()) HoloEmerald else HoloAmber
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = {
+                                Text(
+                                    text = "Escreva a sua mensagem ou pedido ao Raphael...",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            singleLine = false,
+                            minLines = 2,
+                            maxLines = 5,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                            shape = RoundedCornerShape(18.dp),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("command_text_input")
                         )
-                    }
 
-                    IconButton(
-                        onClick = {
-                            pendingPhotoQuestion = inputText
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        modifier = Modifier.testTag("analyze_photo_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ImageSearch,
-                            contentDescription = "Selecionar imagem para análise",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            pendingVideoQuestion = inputText
-                            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                        },
-                        modifier = Modifier.testTag("analyze_video_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.VideoLibrary,
-                            contentDescription = "Selecionar vídeo para análise",
-                            tint = MaterialTheme.colorScheme.tertiary
-                        )
-                    }
-
-                    IconButton(
-                        onClick = {
-                            documentPicker.launch(arrayOf("*/*"))
-                        },
-                        modifier = Modifier.testTag("analyze_document_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Description,
-                            contentDescription = "Analisar ficheiro",
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = {
-                            Text(
-                                text = "Escreva ou fale...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = HoloPanelBorder,
-                            focusedContainerColor = ElevatedHoloSurface,
-                            unfocusedContainerColor = ElevatedHoloSurface
-                        ),
-                        shape = RoundedCornerShape(24.dp),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                if (inputText.isNotBlank()) {
+                        Surface(
+                            onClick = {
+                                if (inputText.isNotBlank() && !isBusy) {
                                     onSendCommand(inputText)
                                     inputText = ""
                                 }
-                            }
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("command_text_input")
-                    )
-
-                    IconButton(
-                        onClick = {
-                            if (inputText.isNotBlank()) {
-                                onSendCommand(inputText)
-                                inputText = ""
-                            }
-                        },
-                        enabled = inputText.isNotBlank() && !isBusy,
-                        modifier = Modifier.testTag("send_command_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Enviar instrução",
-                            tint = if (inputText.isNotBlank()) {
+                            },
+                            enabled = inputText.isNotBlank() && !isBusy,
+                            shape = CircleShape,
+                            color = if (inputText.isNotBlank() && !isBusy) {
                                 MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("send_command_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Enviar instrução",
+                                    tint = if (inputText.isNotBlank() && !isBusy) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
                             }
-                        )
+                        }
+                    }
+
+                    // Row 2: Action icons neatly spaced with >= 48dp touch targets
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Surface(
+                                onClick = onTapHologram,
+                                shape = RoundedCornerShape(14.dp),
+                                color = when (voiceState.phase) {
+                                    HologramPhase.LISTENING -> HoloEmerald.copy(alpha = 0.2f)
+                                    HologramPhase.SPEAKING -> HoloCrimson.copy(alpha = 0.2f)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    when (voiceState.phase) {
+                                        HologramPhase.LISTENING -> HoloEmerald
+                                        HologramPhase.SPEAKING -> HoloCrimson
+                                        else -> MaterialTheme.colorScheme.outline
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("voice_action_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = when (voiceState.phase) {
+                                            HologramPhase.SPEAKING -> Icons.Default.VolumeOff
+                                            HologramPhase.LISTENING -> Icons.Default.StopCircle
+                                            else -> Icons.Default.Mic
+                                        },
+                                        contentDescription = when (voiceState.phase) {
+                                            HologramPhase.SPEAKING -> "Interromper fala"
+                                            HologramPhase.LISTENING -> "Parar escuta"
+                                            else -> "Acordar e falar com Raphael"
+                                        },
+                                        tint = when (voiceState.phase) {
+                                            HologramPhase.LISTENING -> HoloEmerald
+                                            HologramPhase.SPEAKING -> HoloCrimson
+                                            else -> MaterialTheme.colorScheme.primary
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = when (voiceState.phase) {
+                                            HologramPhase.SPEAKING -> "Calar"
+                                            HologramPhase.LISTENING -> "A ouvir"
+                                            else -> "Falar"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    if (settings.offlineAiMode || voskState.installedModelIds.isNotEmpty()) {
+                                        onTapHologram()
+                                    } else {
+                                        onPauseMicForDialog()
+                                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, settings.languageTag)
+                                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Raphael (ex.: abrir WhatsApp, pesquisar no Google)...")
+                                        }
+                                        runCatching { voiceIntentLauncher.launch(intent) }
+                                            .onFailure {
+                                                onResumeMicAfterDialog()
+                                                onOpenOfflineScreen()
+                                            }
+                                    }
+                                },
+                                modifier = Modifier.testTag("voice_intent_backup_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RecordVoiceOver,
+                                    contentDescription = if (voskState.installedModelIds.isNotEmpty()) "Falar offline com Vosk" else "Ditado de voz alternativo",
+                                    tint = if (voskState.installedModelIds.isNotEmpty()) HoloEmerald else HoloAmber
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    pendingPhotoQuestion = inputText
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                modifier = Modifier.testTag("analyze_photo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ImageSearch,
+                                    contentDescription = "Selecionar imagem para análise",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    pendingVideoQuestion = inputText
+                                    videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                                },
+                                modifier = Modifier.testTag("analyze_video_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VideoLibrary,
+                                    contentDescription = "Selecionar vídeo para análise",
+                                    tint = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    documentPicker.launch(arrayOf("*/*"))
+                                },
+                                modifier = Modifier.testTag("analyze_document_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Description,
+                                    contentDescription = "Analisar ficheiro",
+                                    tint = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -907,15 +968,16 @@ private fun HoloChatBubble(
 ) {
     val clipboard = LocalClipboardManager.current
     val isUser = message.role == "USER"
+    // Clean ChatGPT-style neutral graphite user bubble & spacious assistant surface
     val bubbleColor = if (isUser) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        Color(0xFF262A33)
     } else {
-        ElevatedHoloSurface.copy(alpha = 0.94f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
     }
     val borderColor = if (isUser) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        Color(0xFF394150)
     } else {
-        HoloPanelBorder
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
     }
 
     Column(
@@ -928,12 +990,12 @@ private fun HoloChatBubble(
             shape = RoundedCornerShape(
                 topStart = 18.dp,
                 topEnd = 18.dp,
-                bottomStart = if (isUser) 18.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 18.dp
+                bottomStart = if (isUser) 18.dp else 6.dp,
+                bottomEnd = if (isUser) 6.dp else 18.dp
             ),
-            modifier = Modifier.fillMaxWidth(0.92f)
+            modifier = Modifier.fillMaxWidth(if (isUser) 0.88f else 1f)
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(modifier = Modifier.padding(14.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -942,7 +1004,7 @@ private fun HoloChatBubble(
                     Text(
                         text = if (isUser) "VOCÊ" else "RAPHAEL • ${message.agentTag}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                        color = if (isUser) Color(0xFFB4BDCB) else MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -958,11 +1020,13 @@ private fun HoloChatBubble(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                SelectionContainer {
+                    Text(
+                        text = message.content,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
 
                 val multiImages = remember(message.imageUrlsCsv) {
                     message.imageUrlsCsv.split("||").map { it.trim() }.filter { it.startsWith("https://") }.distinct().take(4)
@@ -1066,12 +1130,12 @@ private fun HoloChatBubble(
                     }
                 }
 
-                if (!isUser) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    if (!isUser) {
                         IconButton(onClick = onSpeak) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.VolumeUp,
@@ -1080,14 +1144,19 @@ private fun HoloChatBubble(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(onClick = { clipboard.setText(AnnotatedString(message.content)) }) {
-                            Icon(
-                                imageVector = Icons.Default.ContentCopy,
-                                contentDescription = "Copiar resposta",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    }
+                    IconButton(
+                        onClick = { clipboard.setText(AnnotatedString(message.content)) },
+                        modifier = Modifier.testTag(if (isUser) "copy_user_msg_btn" else "copy_assistant_msg_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentCopy,
+                            contentDescription = if (isUser) "Copiar mensagem enviada" else "Copiar resposta",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    if (!isUser) {
                         IconButton(onClick = onShare) {
                             Icon(
                                 imageVector = Icons.Default.Share,

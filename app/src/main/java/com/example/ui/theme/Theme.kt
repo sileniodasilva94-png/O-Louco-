@@ -29,26 +29,40 @@ fun RaphaelTheme(
         HologramThemePalette.ATLAS_OCEAN -> Color(0xFF0EA5E9)
         HologramThemePalette.TERRA_RUBY -> HoloCrimson
         HologramThemePalette.BIJAGOS_TEAL -> Color(0xFF14B8A6)
+        HologramThemePalette.CHATGPT_DARK -> Color(0xFF10A37F)
+        HologramThemePalette.AMBER_JARVIS -> Color(0xFFFBBF24)
+    }
+    val bgColor = when (palette) {
+        HologramThemePalette.CHATGPT_DARK -> Color(0xFF121212)
+        else -> AbyssalVoid
+    }
+    val surfaceColor = when (palette) {
+        HologramThemePalette.CHATGPT_DARK -> Color(0xFF1A1A1A)
+        else -> DeepSpaceSurface
+    }
+    val elevatedColor = when (palette) {
+        HologramThemePalette.CHATGPT_DARK -> Color(0xFF242424)
+        else -> ElevatedHoloSurface
     }
 
     val colorScheme = darkColorScheme(
         primary = accent,
-        onPrimary = AbyssalVoid,
+        onPrimary = bgColor,
         primaryContainer = accent.copy(alpha = 0.16f),
         onPrimaryContainer = TextPrimary,
-        secondary = HoloSapphire,
-        onSecondary = AbyssalVoid,
-        secondaryContainer = ElevatedHoloSurface,
+        secondary = if (palette == HologramThemePalette.CHATGPT_DARK) Color(0xFF94A3B8) else HoloSapphire,
+        onSecondary = bgColor,
+        secondaryContainer = elevatedColor,
         onSecondaryContainer = TextPrimary,
         tertiary = HoloViolet,
         onTertiary = Color.White,
-        background = AbyssalVoid,
+        background = bgColor,
         onBackground = TextPrimary,
-        surface = DeepSpaceSurface,
+        surface = surfaceColor,
         onSurface = TextPrimary,
-        surfaceVariant = ElevatedHoloSurface,
+        surfaceVariant = elevatedColor,
         onSurfaceVariant = TextSecondary,
-        outline = HoloPanelBorder,
+        outline = if (palette == HologramThemePalette.CHATGPT_DARK) Color(0xFF333333) else HoloPanelBorder,
         error = HoloCrimson,
         onError = Color.White
     )

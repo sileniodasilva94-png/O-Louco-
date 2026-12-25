@@ -26,7 +26,20 @@ object RaphaelNotificationStore {
     private val _notifications = MutableStateFlow<List<CapturedNotification>>(emptyList())
     val notifications: StateFlow<List<CapturedNotification>> = _notifications.asStateFlow()
 
+    private val _importantAlerts = kotlinx.coroutines.flow.MutableSharedFlow<CapturedNotification>(extraBufferCapacity = 16)
+    val importantAlerts: kotlinx.coroutines.flow.SharedFlow<CapturedNotification> = _importantAlerts
+
     private val replyActions = ConcurrentHashMap<String, CachedReplyAction>()
+
+    fun isSensitiveNotificationText(text: String): Boolean {
+        val lower = text.lowercase()
+        val sensitiveTokens = listOf(
+            "senha", "password", "palavras-passe", "palavra-passe",
+            "código", "codigo", "otp", "pin ", " pin", "token",
+            "verificação", "verificacao", "verification", "2fa", "passcode"
+        )
+        return sensitiveTokens.any { lower.contains(it) }
+    }
 
     fun addOrUpdate(item: CapturedNotification, replyAction: CachedReplyAction? = null) {
         val current = _notifications.value.filterNot { it.key == item.key }
@@ -35,6 +48,9 @@ object RaphaelNotificationStore {
             replyActions[item.key] = replyAction
         } else {
             replyActions.remove(item.key)
+        }
+        if (item.isImportant && item.text.isNotBlank() && !isSensitiveNotificationText("${item.title} ${item.text}")) {
+            _importantAlerts.tryEmit(item)
         }
     }
 

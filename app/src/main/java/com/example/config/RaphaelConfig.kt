@@ -48,7 +48,9 @@ enum class HologramThemePalette(val label: String, val hex: String) {
     SAVANNA_GOLD("Ouro da Savana", "#F59E0B"),
     ATLAS_OCEAN("Atlântico & Ilhas", "#0EA5E9"),
     TERRA_RUBY("Terra & Vulcões", "#EF4444"),
-    BIJAGOS_TEAL("Bijagós Tropical", "#14B8A6")
+    BIJAGOS_TEAL("Bijagós Tropical", "#14B8A6"),
+    CHATGPT_DARK("Grafite Minimal (ChatGPT)", "#10A37F"),
+    AMBER_JARVIS("Âmbar HUD (JARVIS)", "#F59E0B")
 }
 
 enum class VoiceCaptureMode(val label: String) {
@@ -124,7 +126,16 @@ data class RaphaelSettings(
     val instanceId: String = "",
     val remoteBlocklistUrl: String = "",
     val isCopyBlocked: Boolean = false,
-    val creatorLockEnabled: Boolean = true
+    val creatorLockEnabled: Boolean = true,
+    // v4.1: double-clap wake, important-message learning, Creator live rules & per-agent AI routing
+    val doubleClapWakeEnabled: Boolean = false,
+    val autoLearnImportantMessages: Boolean = true,
+    val customSystemRules: String = "",
+    val chatProvider: String = "AUTO",
+    val researchProvider: String = "AUTO",
+    val automationProvider: String = "AUTO",
+    val mediaProvider: String = "AUTO",
+    val analysisProvider: String = "AUTO"
 )
 
 class RaphaelConfig(private val context: Context) {
@@ -195,6 +206,14 @@ class RaphaelConfig(private val context: Context) {
         val REMOTE_BLOCKLIST_URL = stringPreferencesKey("remote_blocklist_url")
         val IS_COPY_BLOCKED = booleanPreferencesKey("is_copy_blocked")
         val CREATOR_LOCK_ENABLED = booleanPreferencesKey("creator_lock_enabled")
+        val DOUBLE_CLAP_WAKE = booleanPreferencesKey("double_clap_wake_enabled")
+        val AUTO_LEARN_IMPORTANT_MSGS = booleanPreferencesKey("auto_learn_important_messages")
+        val CUSTOM_SYSTEM_RULES = stringPreferencesKey("custom_system_rules")
+        val CHAT_PROVIDER = stringPreferencesKey("role_chat_provider")
+        val RESEARCH_PROVIDER = stringPreferencesKey("role_research_provider")
+        val AUTOMATION_PROVIDER = stringPreferencesKey("role_automation_provider")
+        val MEDIA_PROVIDER = stringPreferencesKey("role_media_provider")
+        val ANALYSIS_PROVIDER = stringPreferencesKey("role_analysis_provider")
     }
 
     private fun parseSettings(prefs: Preferences): RaphaelSettings {
@@ -273,7 +292,15 @@ class RaphaelConfig(private val context: Context) {
             instanceId = prefs[Keys.INSTANCE_ID] ?: "",
             remoteBlocklistUrl = prefs[Keys.REMOTE_BLOCKLIST_URL] ?: "",
             isCopyBlocked = prefs[Keys.IS_COPY_BLOCKED] ?: false,
-            creatorLockEnabled = prefs[Keys.CREATOR_LOCK_ENABLED] ?: true
+            creatorLockEnabled = prefs[Keys.CREATOR_LOCK_ENABLED] ?: true,
+            doubleClapWakeEnabled = prefs[Keys.DOUBLE_CLAP_WAKE] ?: false,
+            autoLearnImportantMessages = prefs[Keys.AUTO_LEARN_IMPORTANT_MSGS] ?: true,
+            customSystemRules = prefs[Keys.CUSTOM_SYSTEM_RULES] ?: "",
+            chatProvider = prefs[Keys.CHAT_PROVIDER] ?: "AUTO",
+            researchProvider = prefs[Keys.RESEARCH_PROVIDER] ?: "AUTO",
+            automationProvider = prefs[Keys.AUTOMATION_PROVIDER] ?: "AUTO",
+            mediaProvider = prefs[Keys.MEDIA_PROVIDER] ?: "AUTO",
+            analysisProvider = prefs[Keys.ANALYSIS_PROVIDER] ?: "AUTO"
         )
     }
 
@@ -352,6 +379,14 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.REMOTE_BLOCKLIST_URL] = updated.remoteBlocklistUrl.trim()
             prefs[Keys.IS_COPY_BLOCKED] = updated.isCopyBlocked
             prefs[Keys.CREATOR_LOCK_ENABLED] = updated.creatorLockEnabled
+            prefs[Keys.DOUBLE_CLAP_WAKE] = updated.doubleClapWakeEnabled
+            prefs[Keys.AUTO_LEARN_IMPORTANT_MSGS] = updated.autoLearnImportantMessages
+            prefs[Keys.CUSTOM_SYSTEM_RULES] = updated.customSystemRules.take(2500)
+            prefs[Keys.CHAT_PROVIDER] = updated.chatProvider.ifBlank { "AUTO" }
+            prefs[Keys.RESEARCH_PROVIDER] = updated.researchProvider.ifBlank { "AUTO" }
+            prefs[Keys.AUTOMATION_PROVIDER] = updated.automationProvider.ifBlank { "AUTO" }
+            prefs[Keys.MEDIA_PROVIDER] = updated.mediaProvider.ifBlank { "AUTO" }
+            prefs[Keys.ANALYSIS_PROVIDER] = updated.analysisProvider.ifBlank { "AUTO" }
         }
     }
 }

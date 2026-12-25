@@ -209,7 +209,7 @@ fun ChaveScreen(
                 modifier = Modifier.align(Alignment.CenterEnd)
             ) {
                 Text(
-                    text = "v4.0",
+                    text = "v4.1",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF93C5FD),
