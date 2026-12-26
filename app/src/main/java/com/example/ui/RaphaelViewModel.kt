@@ -123,6 +123,10 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
     val creations: StateFlow<List<CreationItemEntity>> = memoryRepository.creations.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
     )
+    val mechanicalProjects: StateFlow<List<com.example.data.MechanicalProjectEntity>> =
+        memoryRepository.mechanicalProjects.stateIn(
+            viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList()
+        )
     val capturedNotifications: StateFlow<List<CapturedNotification>> = RaphaelNotificationStore.notifications
     val missionSteps: StateFlow<List<MissionStep>> = raphaelAI.missionSteps
     val pendingSensitiveAction: StateFlow<PendingSensitiveAction?> = raphaelAI.pendingAction
@@ -202,6 +206,22 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
     private val _isLoadingModels = MutableStateFlow(false)
     val isLoadingModels: StateFlow<Boolean> = _isLoadingModels.asStateFlow()
+
+    // Raphael Simões 4: ElevenLabs voices, 2-result visual search & active 3D reference image
+    private val _elevenLabsVoices = MutableStateFlow<List<com.example.voice.ElevenLabsVoiceItem>>(emptyList())
+    val elevenLabsVoices: StateFlow<List<com.example.voice.ElevenLabsVoiceItem>> = _elevenLabsVoices.asStateFlow()
+
+    private val _elevenLabsStatus = MutableStateFlow("")
+    val elevenLabsStatus: StateFlow<String> = _elevenLabsStatus.asStateFlow()
+
+    private val _isLoadingElevenLabsVoices = MutableStateFlow(false)
+    val isLoadingElevenLabsVoices: StateFlow<Boolean> = _isLoadingElevenLabsVoices.asStateFlow()
+
+    private val _twoResultItems = MutableStateFlow<List<com.example.ai.VisualSearchCardItem>>(emptyList())
+    val twoResultItems: StateFlow<List<com.example.ai.VisualSearchCardItem>> = _twoResultItems.asStateFlow()
+
+    private val _activeCarReferenceUri = MutableStateFlow("")
+    val activeCarReferenceUri: StateFlow<String> = _activeCarReferenceUri.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -1685,6 +1705,152 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             CreatorSecurityManager.setLocalCopyBlocked(config, blocked)
             _statusToast.value = if (blocked) "Esta cópia foi bloqueada." else "Cópia desbloqueada pelo Criador."
+        }
+    }
+
+    // --- Raphael Simões 4: 3D Workshop, ElevenLabs Free Voices, 2-Result Search & Accessibility ---
+
+    fun updateDarkMode(enabled: Boolean) {
+        viewModelScope.launch { config.updateSettings { it.copy(darkModeEnabled = enabled) } }
+    }
+
+    fun updateLargeText(enabled: Boolean) {
+        viewModelScope.launch { config.updateSettings { it.copy(largeTextEnabled = enabled) } }
+    }
+
+    fun updateLiveCaptions(enabled: Boolean) {
+        viewModelScope.launch { config.updateSettings { it.copy(liveCaptionsEnabled = enabled) } }
+    }
+
+    fun updateHandGestureEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            config.updateSettings { it.copy(handGestureEnabled = enabled) }
+            _statusToast.value = if (enabled) {
+                "Controle com gesto de mão ATIVADO!"
+            } else {
+                "Controle com gesto de mão desligado."
+            }
+        }
+    }
+
+    fun setActiveCarReferenceUri(uri: String) {
+        _activeCarReferenceUri.value = uri
+        _statusToast.value = "Imagem enviada como referência para a Oficina 3D!"
+    }
+
+    fun saveMechanicalProject(
+        name: String,
+        colorHex: String,
+        wheelStyle: String,
+        engineType: String,
+        isAssembled: Boolean,
+        xRayEnabled: Boolean,
+        referenceUri: String
+    ) {
+        viewModelScope.launch {
+            memoryRepository.saveMechanicalProject(
+                com.example.data.MechanicalProjectEntity(
+                    name = name,
+                    carColorHex = colorHex,
+                    wheelStyle = wheelStyle,
+                    engineType = engineType,
+                    explodedAmount = if (isAssembled) 0f else 1f,
+                    xRayEnabled = xRayEnabled,
+                    referenceImageUri = referenceUri
+                )
+            )
+            // Remember user's preferred mechanical build style automatically!
+            memoryRepository.saveMemory(
+                category = "PROJETO_3D",
+                title = "Carro Favorito: $name",
+                content = "Cor $colorHex • Motor $engineType • Rodas $wheelStyle",
+                importance = 4
+            )
+            _statusToast.value = "Projeto '$name' salvo na memória!"
+        }
+    }
+
+    fun deleteMechanicalProject(project: com.example.data.MechanicalProjectEntity) {
+        viewModelScope.launch {
+            memoryRepository.deleteMechanicalProject(project)
+            _statusToast.value = "Projeto '${project.name}' removido."
+        }
+    }
+
+    fun runTwoResultSearch(query: String) {
+        if (query.isBlank()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val items = com.example.ai.TwoResultSearchEngine.searchExactlyTwo(query)
+                _twoResultItems.value = items
+                if (items.isNotEmpty()) {
+                    _statusToast.value = "2 resultados prontos com imagem e link!"
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun saveAndTestElevenLabsKey(rawKey: String) {
+        val clean = sanitizeApiKey(rawKey)
+        viewModelScope.launch {
+            _isLoadingElevenLabsVoices.value = true
+            config.updateSettings { it.copy(elevenLabsApiKey = clean) }
+            try {
+                val result = com.example.voice.ElevenLabsClient.fetchAvailableVoices(clean)
+                _elevenLabsStatus.value = result.message
+                _elevenLabsVoices.value = result.voices
+                if (result.success && result.voices.isNotEmpty()) {
+                    val curId = config.currentSettings().elevenLabsVoiceId
+                    val chosen = result.voices.firstOrNull { it.voiceId == curId } ?: result.voices.first()
+                    config.updateSettings {
+                        it.copy(
+                            elevenLabsVoiceId = chosen.voiceId,
+                            elevenLabsVoiceName = chosen.name,
+                            keylessVoiceEngine = KeylessVoiceEngine.ELEVENLABS
+                        )
+                    }
+                    _statusToast.value = "${result.voices.size} vozes ElevenLabs carregadas!"
+                } else {
+                    _statusToast.value = result.message
+                }
+            } finally {
+                _isLoadingElevenLabsVoices.value = false
+            }
+        }
+    }
+
+    fun previewElevenLabsVoice(voice: com.example.voice.ElevenLabsVoiceItem) {
+        viewModelScope.launch {
+            val apiKey = config.currentSettings().elevenLabsApiKey
+            com.example.voice.ElevenLabsClient.playVoicePreviewOrSample(context, apiKey, voice) { msg ->
+                _elevenLabsStatus.value = msg
+            }
+        }
+    }
+
+    fun chooseElevenLabsVoice(voice: com.example.voice.ElevenLabsVoiceItem) {
+        viewModelScope.launch {
+            config.updateSettings {
+                it.copy(
+                    elevenLabsVoiceId = voice.voiceId,
+                    elevenLabsVoiceName = voice.name,
+                    keylessVoiceEngine = KeylessVoiceEngine.ELEVENLABS
+                )
+            }
+            _elevenLabsStatus.value = "Voz oficial do Raphael definida: ${voice.name}!"
+            _statusToast.value = "Voz escolhida: ${voice.name}"
+        }
+    }
+
+    fun usePhoneVoiceFallback() {
+        viewModelScope.launch {
+            com.example.voice.ElevenLabsClient.stopPreview()
+            config.updateSettings { it.copy(keylessVoiceEngine = KeylessVoiceEngine.ANDROID_LOCAL) }
+            _elevenLabsStatus.value = "A usar a voz normal do celular como principal."
+            _statusToast.value = "Voz do celular ativada."
         }
     }
 }

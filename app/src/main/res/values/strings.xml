@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Raphael AI</string>
+    <string name="app_name">Raphael Simões 4</string>
     <string name="notification_listener_label">Raphael AI Leitor de Notificações</string>
     <string name="voice_channel_name">Escuta Contínua Raphael</string>
     <string name="voice_channel_desc">Mantém o núcleo vocal do Raphael AI ativo em primeiro plano.</string>

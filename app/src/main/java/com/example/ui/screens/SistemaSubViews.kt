@@ -74,7 +74,18 @@ fun SettingsSubView(
     onUpdateCustomSystemRules: (String) -> Unit = {},
     onExportJsonBackup: () -> Unit = {},
     onRequestCreatorUnlock: () -> Unit = {},
-    onTestMicNow: () -> Unit = {}
+    onTestMicNow: () -> Unit = {},
+    elevenLabsVoices: List<com.example.voice.ElevenLabsVoiceItem> = emptyList(),
+    elevenLabsStatus: String = "",
+    isLoadingElevenLabsVoices: Boolean = false,
+    onSaveAndTestElevenLabsKey: (String) -> Unit = {},
+    onPreviewElevenLabsVoice: (com.example.voice.ElevenLabsVoiceItem) -> Unit = {},
+    onChooseElevenLabsVoice: (com.example.voice.ElevenLabsVoiceItem) -> Unit = {},
+    onUsePhoneVoiceFallback: () -> Unit = {},
+    onToggleDarkMode: (Boolean) -> Unit = {},
+    onToggleLargeText: (Boolean) -> Unit = {},
+    onToggleLiveCaptions: (Boolean) -> Unit = {},
+    onReadScreenAloud: () -> Unit = {}
 ) {
     var pollKey by remember(settings.pollinationsApiKey) { mutableStateOf(settings.pollinationsApiKey) }
     var pollTextModel by remember(settings.pollinationsTextModel) { mutableStateOf(settings.pollinationsTextModel) }
@@ -94,6 +105,31 @@ fun SettingsSubView(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        // 0. Visual & Accessibility (Light/Dark, Large Text, Live Captions, Read Screen)
+        item {
+            com.example.ui.components.AccessibilityVisualCard(
+                settings = settings,
+                onToggleDarkMode = onToggleDarkMode,
+                onToggleLargeText = onToggleLargeText,
+                onToggleLiveCaptions = onToggleLiveCaptions,
+                onReadScreenAloud = onReadScreenAloud
+            )
+        }
+
+        // 0b. ElevenLabs Free Tier Voice Selector
+        item {
+            com.example.ui.components.ElevenLabsVoiceCard(
+                settings = settings,
+                voices = elevenLabsVoices,
+                statusMessage = elevenLabsStatus,
+                isLoading = isLoadingElevenLabsVoices,
+                onSaveAndTestKey = onSaveAndTestElevenLabsKey,
+                onPreviewVoice = onPreviewElevenLabsVoice,
+                onChooseVoice = onChooseElevenLabsVoice,
+                onUsePhoneVoiceFallback = onUsePhoneVoiceFallback
+            )
+        }
+
         // 1. Identity & Treatment
         item {
             Card(

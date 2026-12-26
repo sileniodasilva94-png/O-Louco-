@@ -135,7 +135,13 @@ data class RaphaelSettings(
     val researchProvider: String = "AUTO",
     val automationProvider: String = "AUTO",
     val mediaProvider: String = "AUTO",
-    val analysisProvider: String = "AUTO"
+    val analysisProvider: String = "AUTO",
+    // Raphael Simões 4: visual accessibility, touchless hand gestures & ElevenLabs chosen voice name
+    val darkModeEnabled: Boolean = true,
+    val largeTextEnabled: Boolean = false,
+    val liveCaptionsEnabled: Boolean = true,
+    val handGestureEnabled: Boolean = false,
+    val elevenLabsVoiceName: String = ""
 )
 
 class RaphaelConfig(private val context: Context) {
@@ -214,6 +220,11 @@ class RaphaelConfig(private val context: Context) {
         val AUTOMATION_PROVIDER = stringPreferencesKey("role_automation_provider")
         val MEDIA_PROVIDER = stringPreferencesKey("role_media_provider")
         val ANALYSIS_PROVIDER = stringPreferencesKey("role_analysis_provider")
+        val DARK_MODE_ENABLED = booleanPreferencesKey("dark_mode_enabled")
+        val LARGE_TEXT_ENABLED = booleanPreferencesKey("large_text_enabled")
+        val LIVE_CAPTIONS_ENABLED = booleanPreferencesKey("live_captions_enabled")
+        val HAND_GESTURE_ENABLED = booleanPreferencesKey("hand_gesture_enabled")
+        val ELEVENLABS_VOICE_NAME = stringPreferencesKey("elevenlabs_voice_name")
     }
 
     private fun parseSettings(prefs: Preferences): RaphaelSettings {
@@ -300,7 +311,12 @@ class RaphaelConfig(private val context: Context) {
             researchProvider = prefs[Keys.RESEARCH_PROVIDER] ?: "AUTO",
             automationProvider = prefs[Keys.AUTOMATION_PROVIDER] ?: "AUTO",
             mediaProvider = prefs[Keys.MEDIA_PROVIDER] ?: "AUTO",
-            analysisProvider = prefs[Keys.ANALYSIS_PROVIDER] ?: "AUTO"
+            analysisProvider = prefs[Keys.ANALYSIS_PROVIDER] ?: "AUTO",
+            darkModeEnabled = prefs[Keys.DARK_MODE_ENABLED] ?: true,
+            largeTextEnabled = prefs[Keys.LARGE_TEXT_ENABLED] ?: false,
+            liveCaptionsEnabled = prefs[Keys.LIVE_CAPTIONS_ENABLED] ?: true,
+            handGestureEnabled = prefs[Keys.HAND_GESTURE_ENABLED] ?: false,
+            elevenLabsVoiceName = prefs[Keys.ELEVENLABS_VOICE_NAME] ?: ""
         )
     }
 
@@ -387,6 +403,11 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.AUTOMATION_PROVIDER] = updated.automationProvider.ifBlank { "AUTO" }
             prefs[Keys.MEDIA_PROVIDER] = updated.mediaProvider.ifBlank { "AUTO" }
             prefs[Keys.ANALYSIS_PROVIDER] = updated.analysisProvider.ifBlank { "AUTO" }
+            prefs[Keys.DARK_MODE_ENABLED] = updated.darkModeEnabled
+            prefs[Keys.LARGE_TEXT_ENABLED] = updated.largeTextEnabled
+            prefs[Keys.LIVE_CAPTIONS_ENABLED] = updated.liveCaptionsEnabled
+            prefs[Keys.HAND_GESTURE_ENABLED] = updated.handGestureEnabled
+            prefs[Keys.ELEVENLABS_VOICE_NAME] = updated.elevenLabsVoiceName.trim()
         }
     }
 }

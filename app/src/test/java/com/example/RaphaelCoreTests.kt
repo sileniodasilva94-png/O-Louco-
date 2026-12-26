@@ -100,4 +100,63 @@ class RaphaelCoreTests {
         assertNotNull(pct)
         assertTrue(pct!!.contains("100"))
     }
+
+    @Test
+    fun car3DModel_hasAll9SystemsAndExplodesOutward() {
+        val parts = com.example.workshop.CarSystemPart.entries
+        assertEquals(9, parts.size)
+        val assembled = com.example.workshop.Car3DMath.explodedCenter(com.example.workshop.CarSystemPart.MOTOR, 0f)
+        val exploded = com.example.workshop.Car3DMath.explodedCenter(com.example.workshop.CarSystemPart.MOTOR, 1f)
+        assertEquals(com.example.workshop.CarSystemPart.MOTOR.baseX, assembled.x, 0.001f)
+        assertTrue(exploded.y > assembled.y)
+    }
+
+    @Test
+    fun handGestureProcessor_classifiesPointPinchOpenAndTwoHandZoom() {
+        val proc = com.example.gesture.HandGestureProcessor()
+        // Pointing gesture
+        val p1 = com.example.gesture.TrackedHandPoint(0.5f, 0.5f, 0.4f, 0.4f, 0.6f, 0.6f, 0.35f, 0.04f)
+        assertEquals(com.example.gesture.HandGestureType.POINT, proc.classifyFromHands(listOf(p1)).gesture)
+        // Pinch grab triggers click
+        val pinch = com.example.gesture.TrackedHandPoint(0.5f, 0.5f, 0.45f, 0.45f, 0.55f, 0.55f, 0.72f, 0.04f)
+        val pinchState = proc.classifyFromHands(listOf(pinch))
+        assertEquals(com.example.gesture.HandGestureType.PINCH_GRAB, pinchState.gesture)
+        assertTrue(pinchState.clickTriggered)
+        // Open hand release
+        val open = com.example.gesture.TrackedHandPoint(0.5f, 0.5f, 0.2f, 0.2f, 0.8f, 0.8f, 0.40f, 0.16f)
+        assertEquals(com.example.gesture.HandGestureType.OPEN_RELEASE, proc.classifyFromHands(listOf(open)).gesture)
+        // Two hands -> ZOOM
+        val hA = com.example.gesture.TrackedHandPoint(0.25f, 0.5f, 0.15f, 0.4f, 0.35f, 0.6f, 0.4f, 0.05f)
+        val hB = com.example.gesture.TrackedHandPoint(0.75f, 0.5f, 0.65f, 0.4f, 0.85f, 0.6f, 0.4f, 0.05f)
+        assertEquals(com.example.gesture.HandGestureType.ZOOM, proc.classifyFromHands(listOf(hA, hB)).gesture)
+    }
+
+    @Test
+    fun twoResultSearch_alwaysReturnsStrictlyTwoValidLinkedImagedItems() {
+        val emptyCase = com.example.ai.TwoResultSearchEngine.enforceExactlyTwo("motor v8", emptyList())
+        assertEquals(2, emptyCase.size)
+        emptyCase.forEach {
+            assertTrue(it.linkUrl.startsWith("https://"))
+            assertTrue(it.title.isNotBlank())
+        }
+
+        val many = (1..5).map { i ->
+            com.example.ai.VisualSearchCardItem(
+                title = "Item $i",
+                summary = "Resumo $i",
+                linkUrl = "https://example.com/$i",
+                imageUrl = "https://example.com/img$i.jpg"
+            )
+        }
+        val capped = com.example.ai.TwoResultSearchEngine.enforceExactlyTwo("carro", many)
+        assertEquals(2, capped.size)
+    }
+
+    @Test
+    fun elevenLabsClient_rejectsBlankKeyCleanly() = kotlinx.coroutines.runBlocking {
+        val res = com.example.voice.ElevenLabsClient.fetchAvailableVoices("   ")
+        assertFalse(res.success)
+        assertTrue(res.voices.isEmpty())
+        assertTrue(res.message.contains("ElevenLabs"))
+    }
 }

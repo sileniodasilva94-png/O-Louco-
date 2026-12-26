@@ -146,12 +146,16 @@ fun RaphaelHubScreen(
     localFileMatches: List<com.example.system.LocalMediaMatch> = emptyList(),
     onOpenInAppVideo: (String, String) -> Unit = { _, _ -> },
     onOpenInAppAudio: (String, String) -> Unit = { _, _ -> },
-    onAnalyzeVideo: (Uri, String) -> Unit = { _, _ -> }
+    onAnalyzeVideo: (Uri, String) -> Unit = { _, _ -> },
+    onOpenWorkshop: () -> Unit = {},
+    onToggleHandGesture: (Boolean) -> Unit = {},
+    onOpenStudio: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
     var pendingPhotoQuestion by remember { mutableStateOf("") }
     var pendingVideoQuestion by remember { mutableStateOf("") }
+    var showCarHero by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -205,7 +209,11 @@ fun RaphaelHubScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(AbyssalVoid, DeepSpaceSurface, AbyssalVoid)
+                    colors = listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.surface,
+                        MaterialTheme.colorScheme.background
+                    )
                 )
             )
     ) {
@@ -220,14 +228,14 @@ fun RaphaelHubScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "RAPHAEL AI",
+                        text = "RAPHAEL SIMÕES 4",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "1988004 • v4.1 • ${settings.userTitle}",
+                        text = "1988004 • Oficina 3D • ${settings.userTitle}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -523,18 +531,78 @@ fun RaphaelHubScreen(
                     else -> 146.dp
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    // Colorful Hero Switcher: Pulsating 3D Sphere <-> 3D Car Builder
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    ) {
+                        Surface(
+                            onClick = { showCarHero = false },
+                            shape = RoundedCornerShape(50),
+                            color = if (!showCarHero) Color(0xFF00B0FF) else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.testTag("hero_mode_sphere_btn")
+                        ) {
+                            Text(
+                                text = "Esfera 3D",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (!showCarHero) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = { showCarHero = true },
+                            shape = RoundedCornerShape(50),
+                            color = if (showCarHero) Color(0xFFFF6D00) else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.testTag("hero_mode_car_btn")
+                        ) {
+                            Text(
+                                text = "Carro 3D",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (showCarHero) Color.White else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = onOpenWorkshop,
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFF00C853),
+                            modifier = Modifier.testTag("open_workshop_pill_btn")
+                        ) {
+                            Text(
+                                text = "Oficina 3D",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
                     Box(
                         modifier = Modifier
-                            .size(coreHeight)
+                            .size(width = if (showCarHero) (coreHeight + 110.dp) else coreHeight, height = coreHeight)
+                            .clip(RoundedCornerShape(22.dp))
                             .testTag("hologram_core"),
                         contentAlignment = Alignment.Center
                     ) {
-                        HologramView(
-                            phase = if (isBusy) HologramPhase.PROCESSING else voiceState.phase,
-                            audioLevel = voiceState.audioLevel,
-                            modifier = Modifier.fillMaxSize(),
-                            onTapCore = onTapHologram
-                        )
+                        if (showCarHero) {
+                            com.example.workshop.MechanicalCar3DCanvas(
+                                carColorHex = "#00D9FF",
+                                wheelStyle = com.example.workshop.WheelStyleOption.ESPORTIVA,
+                                engineType = com.example.workshop.EngineTypeOption.V8_BITURBO,
+                                explodedFactor = 0.25f,
+                                xRayEnabled = false,
+                                selectedPart = null,
+                                autoSpin = true,
+                                onSelectPart = { onOpenWorkshop() }
+                            )
+                        } else {
+                            HologramView(
+                                phase = if (isBusy) HologramPhase.PROCESSING else voiceState.phase,
+                                audioLevel = voiceState.audioLevel,
+                                modifier = Modifier.fillMaxSize(),
+                                onTapCore = onTapHologram
+                            )
+                        }
                     }
 
                     val phaseLabel = when {
@@ -568,14 +636,77 @@ fun RaphaelHubScreen(
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Text(
-                        text = voiceState.partialTranscript.ifBlank { voiceState.statusExplanation },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                    )
+                    if (settings.liveCaptionsEnabled) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .testTag("live_captions_strip")
+                        ) {
+                            Text(
+                                text = voiceState.partialTranscript.ifBlank { voiceState.statusExplanation },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    // Colorful Accessible Quick-Action Row
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                    ) {
+                        item {
+                            Surface(
+                                onClick = { onToggleHandGesture(!settings.handGestureEnabled) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (settings.handGestureEnabled) Color(0xFF00C853) else Color(0xFFFF006E),
+                                modifier = Modifier.testTag("home_gesture_quick_btn")
+                            ) {
+                                Text(
+                                    text = if (settings.handGestureEnabled) "Mão: ON" else "Gesto Mão",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                        item {
+                            Surface(
+                                onClick = onOpenStudio,
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFFA855F7)
+                            ) {
+                                Text(
+                                    text = "Vídeos & Música",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                        item {
+                            Surface(
+                                onClick = {
+                                    onSpeakText("Raphael Simões 4 pronto. Toque em Oficina 3D para montar e desmontar o carro, ou fale comigo agora.")
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF0EA5E9),
+                                modifier = Modifier.testTag("home_read_screen_btn")
+                            ) {
+                                Text(
+                                    text = "Ler Tela",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

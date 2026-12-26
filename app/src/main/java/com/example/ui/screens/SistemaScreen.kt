@@ -141,7 +141,18 @@ fun SistemaScreen(
     onUpdateAutoLearnImportantMessages: (Boolean) -> Unit = {},
     onUpdateCustomSystemRules: (String) -> Unit = {},
     onExportJsonBackup: () -> Unit = {},
-    onTestMicNow: () -> Unit = {}
+    onTestMicNow: () -> Unit = {},
+    elevenLabsVoices: List<com.example.voice.ElevenLabsVoiceItem> = emptyList(),
+    elevenLabsStatus: String = "",
+    isLoadingElevenLabsVoices: Boolean = false,
+    onSaveAndTestElevenLabsKey: (String) -> Unit = {},
+    onPreviewElevenLabsVoice: (com.example.voice.ElevenLabsVoiceItem) -> Unit = {},
+    onChooseElevenLabsVoice: (com.example.voice.ElevenLabsVoiceItem) -> Unit = {},
+    onUsePhoneVoiceFallback: () -> Unit = {},
+    onToggleDarkMode: (Boolean) -> Unit = {},
+    onToggleLargeText: (Boolean) -> Unit = {},
+    onToggleLiveCaptions: (Boolean) -> Unit = {},
+    onReadScreenAloud: () -> Unit = {}
 ) {
     var section by remember { mutableStateOf(SistemaSection.MEMORIA) }
 
@@ -255,7 +266,18 @@ fun SistemaScreen(
                     onUpdateCustomSystemRules = onUpdateCustomSystemRules,
                     onExportJsonBackup = onExportJsonBackup,
                     onRequestCreatorUnlock = onRequestCreatorUnlock,
-                    onTestMicNow = onTestMicNow
+                    onTestMicNow = onTestMicNow,
+                    elevenLabsVoices = elevenLabsVoices,
+                    elevenLabsStatus = elevenLabsStatus,
+                    isLoadingElevenLabsVoices = isLoadingElevenLabsVoices,
+                    onSaveAndTestElevenLabsKey = onSaveAndTestElevenLabsKey,
+                    onPreviewElevenLabsVoice = onPreviewElevenLabsVoice,
+                    onChooseElevenLabsVoice = onChooseElevenLabsVoice,
+                    onUsePhoneVoiceFallback = onUsePhoneVoiceFallback,
+                    onToggleDarkMode = onToggleDarkMode,
+                    onToggleLargeText = onToggleLargeText,
+                    onToggleLiveCaptions = onToggleLiveCaptions,
+                    onReadScreenAloud = onReadScreenAloud
                 )
             }
         }

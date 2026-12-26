@@ -157,7 +157,10 @@ fun StudioScreen(
     onOpenInAppAudio: (String, String) -> Unit = { _, _ -> },
     onGenerateRealBeat: (String, String, String, String) -> Unit = { _, _, _, _ -> },
     onGenerateRealVideo: (String, String, String) -> Unit = { _, _, _ -> },
-    onAnalyzeVideo: (Uri, String) -> Unit = { _, _ -> }
+    onAnalyzeVideo: (Uri, String) -> Unit = { _, _ -> },
+    twoResultItems: List<com.example.ai.VisualSearchCardItem> = emptyList(),
+    onRunTwoResultSearch: (String) -> Unit = {},
+    onUseImageIn3DProject: (String) -> Unit = {}
 ) {
     var section by remember { mutableStateOf(StudioSection.VIDEO) }
 
@@ -239,6 +242,9 @@ fun StudioScreen(
 
         when (section) {
             StudioSection.VIDEO -> Column(modifier = Modifier.fillMaxSize()) {
+                com.example.ui.components.InAppVideoSearchCard(
+                    onWatchInApp = onOpenInAppWeb
+                )
                 com.example.ui.components.LocalMediaFinderCard(
                     hasSavedFolder = settings.savedMediaTreeUri.isNotBlank(),
                     matches = localFileMatches,
@@ -266,6 +272,10 @@ fun StudioScreen(
             }
 
             StudioSection.MUSICA -> Column(modifier = Modifier.fillMaxSize()) {
+                com.example.ui.components.InAppMusicPlayerCard(
+                    localAudioMatches = localFileMatches,
+                    onSearchMusicInApp = onOpenInAppWeb
+                )
                 com.example.ui.components.LocalMediaFinderCard(
                     hasSavedFolder = settings.savedMediaTreeUri.isNotBlank(),
                     matches = localFileMatches,
@@ -291,14 +301,24 @@ fun StudioScreen(
                 }
             }
 
-            StudioSection.IMAGENS -> ImageStudioSubView(
-                creations = creations,
-                isBusy = isBusy,
-                onRunAgentPrompt = onRunAgentPrompt,
-                onAnalyzePhoto = onAnalyzePhoto,
-                onDeleteCreation = onDeleteCreation,
-                onExportPdf = onExportPdf
-            )
+            StudioSection.IMAGENS -> Column(modifier = Modifier.fillMaxSize()) {
+                com.example.ui.components.ReferenceImagesGalleryCard(
+                    referenceUrls = researchReferenceImages,
+                    onOpenZoom = onOpenInAppImage,
+                    onSaveImage = onDownloadImage,
+                    onUseIn3DProject = onUseImageIn3DProject
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    ImageStudioSubView(
+                        creations = creations,
+                        isBusy = isBusy,
+                        onRunAgentPrompt = onRunAgentPrompt,
+                        onAnalyzePhoto = onAnalyzePhoto,
+                        onDeleteCreation = onDeleteCreation,
+                        onExportPdf = onExportPdf
+                    )
+                }
+            }
 
             StudioSection.DOCUMENTOS -> DocumentsStudioSubView(
                 creations = creations,
@@ -309,19 +329,32 @@ fun StudioScreen(
                 onSpeakText = onSpeakText
             )
 
-            StudioSection.PESQUISA -> ResearchSubView(
-                results = researchResults,
-                summary = researchSummary,
-                referenceImageUrl = researchReferenceImage,
-                referenceImages = researchReferenceImages,
-                consensusLabel = researchConsensusLabel,
-                isBusy = isBusy,
-                onSearch = onRunWebResearch,
-                onWorldNews = onRunWorldNews,
-                onDownloadImage = onDownloadImage,
-                onOpenInAppWeb = onOpenInAppWeb,
-                onOpenInAppImage = onOpenInAppImage
-            )
+            StudioSection.PESQUISA -> Column(modifier = Modifier.fillMaxSize()) {
+                com.example.ui.components.TwoResultSearchSection(
+                    results = twoResultItems,
+                    isBusy = isBusy,
+                    languageTag = settings.languageTag,
+                    onSearch = onRunTwoResultSearch,
+                    onOpenLinkInApp = onOpenInAppWeb,
+                    onUseImageInProject = onUseImageIn3DProject,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    ResearchSubView(
+                        results = researchResults,
+                        summary = researchSummary,
+                        referenceImageUrl = researchReferenceImage,
+                        referenceImages = researchReferenceImages,
+                        consensusLabel = researchConsensusLabel,
+                        isBusy = isBusy,
+                        onSearch = onRunWebResearch,
+                        onWorldNews = onRunWorldNews,
+                        onDownloadImage = onDownloadImage,
+                        onOpenInAppWeb = onOpenInAppWeb,
+                        onOpenInAppImage = onOpenInAppImage
+                    )
+                }
+            }
 
             StudioSection.MAPAS -> MapsSubView(
                 results = mapResults,

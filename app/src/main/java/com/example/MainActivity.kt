@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.EventNote
@@ -85,6 +86,7 @@ sealed class RaphaelDestination(
     data object Sistema : RaphaelDestination("sistema", "Sistema", Icons.Default.Tune)
     data object Chave : RaphaelDestination("chave", "Chave", Icons.Default.Key)
     data object Offline : RaphaelDestination("offline", "Offline", Icons.Default.GraphicEq)
+    data object Workshop : RaphaelDestination("workshop", "Oficina 3D", Icons.Default.AutoAwesome)
 }
 
 class MainActivity : ComponentActivity() {
@@ -96,7 +98,11 @@ class MainActivity : ComponentActivity() {
             val viewModel: RaphaelViewModel = viewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 
-            RaphaelTheme(palette = settings.hologramPalette) {
+            RaphaelTheme(
+                palette = settings.hologramPalette,
+                darkModeEnabled = settings.darkModeEnabled,
+                largeTextEnabled = settings.largeTextEnabled
+            ) {
                 RaphaelAppShell(viewModel = viewModel)
             }
         }
@@ -142,6 +148,12 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
     val liveModels by viewModel.liveModels.collectAsStateWithLifecycle()
     val isLoadingModels by viewModel.isLoadingModels.collectAsStateWithLifecycle()
     val geminiDemoNoticeVisible by viewModel.geminiDemoNoticeVisible.collectAsStateWithLifecycle()
+    val mechanicalProjects by viewModel.mechanicalProjects.collectAsStateWithLifecycle()
+    val elevenLabsVoices by viewModel.elevenLabsVoices.collectAsStateWithLifecycle()
+    val elevenLabsStatus by viewModel.elevenLabsStatus.collectAsStateWithLifecycle()
+    val isLoadingElevenLabsVoices by viewModel.isLoadingElevenLabsVoices.collectAsStateWithLifecycle()
+    val twoResultItems by viewModel.twoResultItems.collectAsStateWithLifecycle()
+    val activeCarReferenceUri by viewModel.activeCarReferenceUri.collectAsStateWithLifecycle()
 
     var activeViewer by remember { mutableStateOf<com.example.ui.components.InAppViewerPayload?>(null) }
     var showCreatorUnlockDialog by remember { mutableStateOf(false) }
@@ -286,13 +298,13 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
         val useRail = maxWidth >= 640.dp
 
         Scaffold(
-            containerColor = AbyssalVoid,
+            containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
                     NavigationBar(
-                        containerColor = DeepSpaceSurface,
+                        containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 0.dp
                     ) {
                         destinations.forEach { dest ->
@@ -320,7 +332,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                     .padding(innerPadding)
             ) {
                 if (useRail) {
-                    NavigationRail(containerColor = DeepSpaceSurface) {
+                    NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         destinations.forEach { dest ->
                             val selected = currentDestination?.hierarchy?.any { it.route == dest.route } == true
                             NavigationRailItem(
@@ -401,7 +413,23 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 },
                                 onOpenInAppAudio = { uri, title ->
                                     activeViewer = com.example.ui.components.InAppViewerPayload.Audio(uri, title)
-                                }
+                                },
+                                onOpenWorkshop = { navController.navigate(RaphaelDestination.Workshop.route) },
+                                onToggleHandGesture = viewModel::updateHandGestureEnabled,
+                                onOpenStudio = { navigateTo(RaphaelDestination.Studio) }
+                            )
+                        }
+
+                        composable(RaphaelDestination.Workshop.route) {
+                            com.example.ui.screens.MechanicalWorkbenchScreen(
+                                savedProjects = mechanicalProjects,
+                                handGestureEnabled = settings.handGestureEnabled,
+                                activeReferenceImageUri = activeCarReferenceUri,
+                                onToggleHandGesture = viewModel::updateHandGestureEnabled,
+                                onSaveProject = viewModel::saveMechanicalProject,
+                                onDeleteProject = viewModel::deleteMechanicalProject,
+                                onSpeakText = viewModel::speakText,
+                                onBack = { navController.popBackStack() }
                             )
                         }
 
@@ -574,7 +602,13 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 },
                                 onGenerateRealBeat = viewModel::generateRealMusicBeat,
                                 onGenerateRealVideo = viewModel::generateRealVideoMp4,
-                                onAnalyzeVideo = viewModel::analyzeSelectedVideo
+                                onAnalyzeVideo = viewModel::analyzeSelectedVideo,
+                                twoResultItems = twoResultItems,
+                                onRunTwoResultSearch = viewModel::runTwoResultSearch,
+                                onUseImageIn3DProject = { uri ->
+                                    viewModel.setActiveCarReferenceUri(uri)
+                                    navController.navigate(RaphaelDestination.Workshop.route)
+                                }
                             )
                         }
 
@@ -638,12 +672,45 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                     viewModel.onHologramTapped(hasMicPermission) {
                                         singlePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
+                                },
+                                elevenLabsVoices = elevenLabsVoices,
+                                elevenLabsStatus = elevenLabsStatus,
+                                isLoadingElevenLabsVoices = isLoadingElevenLabsVoices,
+                                onSaveAndTestElevenLabsKey = viewModel::saveAndTestElevenLabsKey,
+                                onPreviewElevenLabsVoice = viewModel::previewElevenLabsVoice,
+                                onChooseElevenLabsVoice = viewModel::chooseElevenLabsVoice,
+                                onUsePhoneVoiceFallback = viewModel::usePhoneVoiceFallback,
+                                onToggleDarkMode = viewModel::updateDarkMode,
+                                onToggleLargeText = viewModel::updateLargeText,
+                                onToggleLiveCaptions = viewModel::updateLiveCaptions,
+                                onReadScreenAloud = {
+                                    viewModel.speakText("Definições do Raphael Simões 4. Pode escolher o modo claro ou escuro, aumentar as letras ou configurar a sua voz ElevenLabs.")
                                 }
                             )
                         }
                     }
                 }
             }
+        }
+
+        // Global colorful hand-gesture preview when enabled outside the 3D Workshop screen
+        val onWorkshopRoute = currentDestination?.route == RaphaelDestination.Workshop.route
+        if (settings.handGestureEnabled && !onWorkshopRoute) {
+            var globalHandState by remember { mutableStateOf(com.example.gesture.HandTrackingState()) }
+            com.example.ui.components.FloatingHandCursor(
+                cursorX = globalHandState.cursorX,
+                cursorY = globalHandState.cursorY,
+                gesture = globalHandState.gesture
+            )
+            com.example.ui.components.HandGestureCameraOverlay(
+                enabled = true,
+                onTrackingUpdate = { st -> globalHandState = st },
+                onDisable = { viewModel.updateHandGestureEnabled(false) },
+                modifier = Modifier
+                    .align(androidx.compose.ui.Alignment.TopEnd)
+                    .padding(top = 84.dp, end = 12.dp)
+                    .size(width = 122.dp, height = 98.dp)
+            )
         }
     }
 

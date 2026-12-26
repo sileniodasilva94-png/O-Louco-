@@ -1268,6 +1268,18 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
                 ttsHttpClient.newCall(req).execute().use { resp ->
+                    if (resp.code == 401) {
+                        RaphaelVoiceBus.update {
+                            it.copy(statusExplanation = "Chave ElevenLabs inválida. A usar voz normal do celular.")
+                        }
+                        return@runCatching null
+                    }
+                    if (resp.code == 402 || resp.code == 429) {
+                        RaphaelVoiceBus.update {
+                            it.copy(statusExplanation = "Sem créditos grátis ElevenLabs agora. A usar voz normal do celular.")
+                        }
+                        return@runCatching null
+                    }
                     val bytes = resp.body?.bytes()
                     if (!resp.isSuccessful || bytes == null || bytes.size < 512) return@runCatching null
                     val dir = File(cacheDir, "tts").apply { mkdirs() }

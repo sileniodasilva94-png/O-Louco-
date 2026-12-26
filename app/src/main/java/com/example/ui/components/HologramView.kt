@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,34 +16,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import com.example.ui.theme.HoloAmber
-import com.example.ui.theme.HoloCrimson
-import com.example.ui.theme.HoloEmerald
-import com.example.ui.theme.HoloSapphire
-import com.example.ui.theme.HoloViolet
 import com.example.voice.HologramPhase
 import kotlinx.coroutines.delay
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Bulletproof 32-bit Android rotating hologram core.
- *
- * Uses THREE separate hardware-accelerated `graphicsLayer { rotationZ = ... }` layers
- * driven by a single persistent `LaunchedEffect(Unit)` + `delay(33L)` clock:
- *  - ZERO `sweepGradient` shader issues on old Mali/Adreno/PowerVR GPUs
- *  - ZERO `withFrameMillis` freezing under Battery Saver or Animator Duration Scale = 0
- *  - ZERO `LaunchedEffect` cancellation when phase changes (`rememberUpdatedState`)
+ * Raphael Simões 4 — Glowing, Breathing, Spinning 3D Energy Sphere.
+ * Replaces the old flat hologram rings with a true volumetric-looking rotating 3D orb:
+ * - Continuously breathes/pulses like a living heartbeat
+ * - Spins endlessly across 3D latitude & longitude plasma meridians + orbiting sparks
+ * - SPEAKING: pulses strongly to the voice rhythm ([audioLevel] + fast harmonic beat)
+ * - LISTENING: shifts vividly to electric emerald-aqua
+ * - PROCESSING: spins rapidly in vibrant magenta-violet & gold
+ * - Tap sphere to listen; tap again to stop.
  */
 @Composable
 fun HologramView(
@@ -53,55 +47,53 @@ fun HologramView(
     modifier: Modifier = Modifier,
     onTapCore: () -> Unit = {}
 ) {
-    val primaryAccent = MaterialTheme.colorScheme.primary
-
-    val targetSpeed = when (phase) {
+    val targetSpinSpeed = when (phase) {
         HologramPhase.IDLE -> 1.0f
         HologramPhase.LISTENING -> 1.75f
-        HologramPhase.PROCESSING -> 3.0f
-        HologramPhase.SPEAKING -> 2.2f
-        HologramPhase.SUSPENDED -> 0.5f
+        HologramPhase.PROCESSING -> 3.6f
+        HologramPhase.SPEAKING -> 2.3f
+        HologramPhase.SUSPENDED -> 0.55f
     }
-    val speedState = rememberUpdatedState(targetSpeed)
+    val speedState = rememberUpdatedState(targetSpinSpeed)
     val audioState = rememberUpdatedState(audioLevel)
 
-    var angleOuter by remember { mutableFloatStateOf(0f) }
-    var angleMid by remember { mutableFloatStateOf(120f) }
-    var angleInner by remember { mutableFloatStateOf(240f) }
+    var rotY by remember { mutableFloatStateOf(0f) }
+    var rotX by remember { mutableFloatStateOf(0.32f) }
     var pulseTime by remember { mutableFloatStateOf(0f) }
 
-    // Never restarts when phase changes — guarantees continuous unbroken motion!
     LaunchedEffect(Unit) {
         while (true) {
             val s = speedState.value
             val dt = 0.033f
-            angleOuter = (angleOuter + 55f * dt * s) % 360f
-            angleMid = (angleMid - 95f * dt * s + 360f) % 360f
-            angleInner = (angleInner + 145f * dt * s) % 360f
+            rotY = (rotY + 1.15f * dt * s) % (2f * PI.toFloat())
+            rotX = 0.30f + 0.22f * sin(pulseTime * 0.85f)
             pulseTime += dt * s
             delay(33L)
         }
     }
 
-    val phaseColor = when (phase) {
-        HologramPhase.IDLE -> primaryAccent
-        HologramPhase.LISTENING -> HoloEmerald
-        HologramPhase.PROCESSING -> HoloViolet
-        HologramPhase.SPEAKING -> primaryAccent
-        HologramPhase.SUSPENDED -> HoloAmber
+    val corePrimary = when (phase) {
+        HologramPhase.IDLE -> Color(0xFF00E5FF)      // Electric Cyan
+        HologramPhase.LISTENING -> Color(0xFF00F5A0) // Vivid Emerald Aqua
+        HologramPhase.PROCESSING -> Color(0xFFD946EF)// Neon Magenta-Violet
+        HologramPhase.SPEAKING -> Color(0xFFFFB703)  // Iron Man Solar Gold
+        HologramPhase.SUSPENDED -> Color(0xFFFF595E) // Warm Coral Alert
     }
-    val secondaryColor = when (phase) {
-        HologramPhase.SUSPENDED -> HoloCrimson
-        HologramPhase.PROCESSING -> primaryAccent
-        else -> HoloSapphire
+    val coreSecondary = when (phase) {
+        HologramPhase.IDLE -> Color(0xFF7C3AED)
+        HologramPhase.LISTENING -> Color(0xFF00B4D8)
+        HologramPhase.PROCESSING -> Color(0xFF06B6D4)
+        HologramPhase.SPEAKING -> Color(0xFFFF006E)
+        HologramPhase.SUSPENDED -> Color(0xFFFF9F1C)
     }
+    val coreHighlight = Color.White
 
     val statusDesc = when (phase) {
-        HologramPhase.IDLE -> "Núcleo holográfico em espera. Toque para falar."
-        HologramPhase.LISTENING -> "Núcleo holográfico a escutar. Toque para pausar."
-        HologramPhase.PROCESSING -> "Núcleo holográfico a processar instrução."
-        HologramPhase.SPEAKING -> "Núcleo holográfico a falar. Toque para interromper."
-        HologramPhase.SUSPENDED -> "Escuta suspensa pelo sistema. Toque para reativar."
+        HologramPhase.IDLE -> "Esfera Raphael em espera. Toque para falar."
+        HologramPhase.LISTENING -> "Esfera Raphael a ouvir. Toque para parar."
+        HologramPhase.PROCESSING -> "Esfera Raphael a pensar e pesquisar."
+        HologramPhase.SPEAKING -> "Esfera Raphael a falar no ritmo da voz."
+        HologramPhase.SUSPENDED -> "Escuta suspensa. Toque para reativar."
     }
 
     Box(
@@ -115,161 +107,139 @@ fun HologramView(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // LAYER 1: Ambient radial halo + pulsing energy sphere (no rotation needed)
         Canvas(modifier = Modifier.fillMaxSize()) {
             val minDim = size.minDimension
             val center = Offset(size.width / 2f, size.height / 2f)
-            val pulse = 0.90f + 0.10f * sin(pulseTime * 3.4f)
-            val boost = when (phase) {
-                HologramPhase.LISTENING -> audioState.value * 0.22f
-                HologramPhase.SPEAKING -> 0.10f + 0.12f * abs(sin(pulseTime * 8.5f))
-                HologramPhase.PROCESSING -> 0.08f
-                else -> 0f
-            }
-            val coreR = minDim * 0.22f * (pulse + boost)
 
+            // Double-beat "heartbeat / breathing" curve
+            val breathWave = 0.5f + 0.5f * sin(pulseTime * 2.7f)
+            val heartbeatPeak = Math.pow((0.5 + 0.5 * sin(pulseTime * 5.4)).coerceIn(0.0, 1.0), 4.0).toFloat()
+            val liveVoiceBoost = when (phase) {
+                HologramPhase.SPEAKING -> 0.14f + 0.22f * abs(sin(pulseTime * 9.5f)) + audioState.value * 0.18f
+                HologramPhase.LISTENING -> audioState.value * 0.24f + 0.05f * breathWave
+                HologramPhase.PROCESSING -> 0.08f * heartbeatPeak + 0.04f
+                else -> 0.04f * breathWave + 0.03f * heartbeatPeak
+            }
+            val sphereR = minDim * (0.31f + liveVoiceBoost * 0.22f)
+
+            // 1. Wide multi-color outer aura halo
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        phaseColor.copy(alpha = 0.42f),
-                        secondaryColor.copy(alpha = 0.18f),
+                        corePrimary.copy(alpha = 0.45f),
+                        coreSecondary.copy(alpha = 0.26f),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = minDim * 0.49f
+                    radius = minDim * 0.52f
                 ),
-                radius = minDim * 0.49f,
+                radius = minDim * 0.52f,
                 center = center
             )
 
-            // Spherical glowing core
+            // 2. Volumetric 3D sphere body (off-center specular radial shading)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.95f),
-                        phaseColor.copy(alpha = 0.88f),
-                        secondaryColor.copy(alpha = 0.55f),
-                        Color.Transparent
+                        coreHighlight.copy(alpha = 0.96f),
+                        corePrimary.copy(alpha = 0.88f),
+                        coreSecondary.copy(alpha = 0.72f),
+                        Color(0xFF0A0F24).copy(alpha = 0.60f)
                     ),
-                    center = Offset(center.x - coreR * 0.20f, center.y - coreR * 0.20f),
-                    radius = coreR * 1.18f
+                    center = Offset(center.x - sphereR * 0.28f, center.y - sphereR * 0.28f),
+                    radius = sphereR * 1.45f
                 ),
-                radius = coreR,
+                radius = sphereR,
                 center = center
             )
+
+            // 3. Soft pulsing energy shell ring around the sphere
             drawCircle(
-                color = Color.White.copy(alpha = 0.45f),
-                radius = coreR * 0.72f,
+                color = corePrimary.copy(alpha = 0.55f),
+                radius = sphereR * (1.10f + liveVoiceBoost * 0.28f),
                 center = center,
-                style = Stroke(width = 1.6f)
-            )
-        }
-
-        // LAYER 2: OUTER HARDWARE-ROTATED RING (segmented thick arcs + bright orbiting comet beacons)
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { rotationZ = angleOuter }
-        ) {
-            val minDim = size.minDimension
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val r = minDim * 0.44f
-
-            drawCircle(
-                color = phaseColor.copy(alpha = 0.25f),
-                radius = r,
-                center = center,
-                style = Stroke(width = 2.0f)
-            )
-            for (i in 0..2) {
-                val start = i * 120f
-                drawArc(
-                    color = phaseColor,
-                    startAngle = start,
-                    sweepAngle = 52f,
-                    useCenter = false,
-                    topLeft = Offset(center.x - r, center.y - r),
-                    size = Size(r * 2f, r * 2f),
-                    style = Stroke(width = 6.5f, cap = StrokeCap.Round)
-                )
-                // Bright comet tip dot at leading edge of each arc
-                val tipRad = Math.toRadians((start + 52f).toDouble())
-                val tx = center.x + (cos(tipRad) * r).toFloat()
-                val ty = center.y + (sin(tipRad) * r).toFloat()
-                drawCircle(
-                    color = Color.White,
-                    radius = 5.5f,
-                    center = Offset(tx, ty)
-                )
-            }
-        }
-
-        // LAYER 3: MIDDLE COUNTER-ROTATING GYRO ORBITS
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { rotationZ = angleMid }
-        ) {
-            val minDim = size.minDimension
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val r = minDim * 0.365f
-
-            drawOval(
-                color = secondaryColor.copy(alpha = 0.78f),
-                topLeft = Offset(center.x - r, center.y - r * 0.48f),
-                size = Size(r * 2f, r * 0.96f),
                 style = Stroke(width = 3.2f)
             )
-            for (i in 0..3) {
-                val start = i * 90f
-                drawArc(
-                    color = if (i % 2 == 0) secondaryColor else Color.White.copy(alpha = 0.85f),
-                    startAngle = start,
-                    sweepAngle = 36f,
-                    useCenter = false,
-                    topLeft = Offset(center.x - r, center.y - r),
-                    size = Size(r * 2f, r * 2f),
-                    style = Stroke(width = 4.6f, cap = StrokeCap.Round)
+            drawCircle(
+                color = coreSecondary.copy(alpha = 0.35f),
+                radius = sphereR * (1.24f + breathWave * 0.06f),
+                center = center,
+                style = Stroke(width = 1.8f)
+            )
+
+            // Helper: project 3D point on sphere to 2D with rotY & rotX
+            fun project(x: Float, y: Float, z: Float, radius: Float): Triple<Float, Float, Float> {
+                val x1 = x * cos(rotY) + z * sin(rotY)
+                val z1 = -x * sin(rotY) + z * cos(rotY)
+                val y2 = y * cos(rotX) - z1 * sin(rotX)
+                val z2 = y * sin(rotX) + z1 * cos(rotX)
+                return Triple(center.x + x1 * radius, center.y + y2 * radius, z2)
+            }
+
+            // 4. Spinning 3D Latitude Rings (glowing neon grid lines on sphere surface)
+            val latAngles = listOf(-0.62f, -0.22f, 0.22f, 0.62f)
+            latAngles.forEachIndexed { idx, lat ->
+                val ringY = sin(lat)
+                val ringR = cos(lat)
+                val path = Path()
+                val steps = 28
+                for (i in 0..steps) {
+                    val lon = (i.toFloat() / steps) * 2f * PI.toFloat()
+                    val (px, py, _) = project(cos(lon) * ringR, ringY, sin(lon) * ringR, sphereR * 0.99f)
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                drawPath(
+                    path = path,
+                    color = if (idx % 2 == 0) Color.White.copy(alpha = 0.42f) else corePrimary.copy(alpha = 0.50f),
+                    style = Stroke(width = 1.8f)
                 )
             }
-            // Orbiting bright nodes
-            drawCircle(color = Color.White, radius = 4.8f, center = Offset(center.x + r, center.y))
-            drawCircle(color = phaseColor, radius = 4.8f, center = Offset(center.x - r, center.y))
-        }
 
-        // LAYER 4: INNER FAST-SPINNING CORE RINGS
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { rotationZ = angleInner }
-        ) {
-            val minDim = size.minDimension
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val r = minDim * 0.27f
+            // 5. Spinning 3D Longitude Meridians
+            for (m in 0 until 4) {
+                val lon = (m * PI.toFloat() / 4f)
+                val path = Path()
+                val steps = 28
+                for (i in 0..steps) {
+                    val phi = (i.toFloat() / steps) * 2f * PI.toFloat()
+                    val (px, py, _) = project(cos(phi) * cos(lon), sin(phi), cos(phi) * sin(lon), sphereR * 0.99f)
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                drawPath(
+                    path = path,
+                    color = Color.White.copy(alpha = 0.30f),
+                    style = Stroke(width = 1.5f)
+                )
+            }
 
-            drawOval(
-                color = Color.White.copy(alpha = 0.65f),
-                topLeft = Offset(center.x - r, center.y - r * 0.42f),
-                size = Size(r * 2f, r * 0.84f),
-                style = Stroke(width = 2.6f)
-            )
-            drawArc(
-                color = Color.White,
-                startAngle = 0f,
-                sweepAngle = 70f,
-                useCenter = false,
-                topLeft = Offset(center.x - r, center.y - r),
-                size = Size(r * 2f, r * 2f),
-                style = Stroke(width = 4.0f, cap = StrokeCap.Round)
-            )
-            drawArc(
-                color = phaseColor,
-                startAngle = 180f,
-                sweepAngle = 70f,
-                useCenter = false,
-                topLeft = Offset(center.x - r, center.y - r),
-                size = Size(r * 2f, r * 2f),
-                style = Stroke(width = 4.0f, cap = StrokeCap.Round)
+            // 6. Bright orbiting plasma nodes around the sphere surface
+            for (n in 0 until 14) {
+                val phi = (n * 1.37f) + pulseTime * 0.5f
+                val theta = (n * 0.91f) - rotY * 0.6f
+                val sx = cos(phi) * cos(theta)
+                val sy = sin(phi)
+                val sz = cos(phi) * sin(theta)
+                val (px, py, pz) = project(sx, sy, sz, sphereR * (1.06f + (n % 3) * 0.08f))
+                if (pz > -0.35f) {
+                    val nodeAlpha = ((pz + 0.5f) / 1.5f).coerceIn(0.25f, 1f)
+                    val nodeColor = when (n % 3) {
+                        0 -> Color.White
+                        1 -> corePrimary
+                        else -> coreSecondary
+                    }
+                    drawCircle(
+                        color = nodeColor.copy(alpha = nodeAlpha),
+                        radius = (2.8f + (n % 3) * 1.5f) * (1f + liveVoiceBoost * 0.4f),
+                        center = Offset(px, py)
+                    )
+                }
+            }
+
+            // 7. Glossy inner plasma reflection highlight
+            drawCircle(
+                color = Color.White.copy(alpha = 0.38f),
+                radius = sphereR * 0.24f,
+                center = Offset(center.x - sphereR * 0.32f, center.y - sphereR * 0.32f)
             )
         }
     }
