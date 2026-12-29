@@ -135,24 +135,7 @@ fun SistemaScreen(
     onCheckRemoteBlocklistNow: () -> Unit = {},
     onSetLocalCopyBlocked: (Boolean) -> Unit = {},
     onRequestEssentialPermissions: () -> Unit = {},
-    onPickMediaFolder: () -> Unit = {},
-    voiceState: com.example.voice.VoiceEngineState = com.example.voice.VoiceEngineState(),
-    onUpdateDoubleClapWake: (Boolean) -> Unit = {},
-    onUpdateAutoLearnImportantMessages: (Boolean) -> Unit = {},
-    onUpdateCustomSystemRules: (String) -> Unit = {},
-    onExportJsonBackup: () -> Unit = {},
-    onTestMicNow: () -> Unit = {},
-    elevenLabsVoices: List<com.example.voice.ElevenLabsVoiceItem> = emptyList(),
-    elevenLabsStatus: String = "",
-    isLoadingElevenLabsVoices: Boolean = false,
-    onSaveAndTestElevenLabsKey: (String) -> Unit = {},
-    onPreviewElevenLabsVoice: (com.example.voice.ElevenLabsVoiceItem) -> Unit = {},
-    onChooseElevenLabsVoice: (com.example.voice.ElevenLabsVoiceItem) -> Unit = {},
-    onUsePhoneVoiceFallback: () -> Unit = {},
-    onToggleDarkMode: (Boolean) -> Unit = {},
-    onToggleLargeText: (Boolean) -> Unit = {},
-    onToggleLiveCaptions: (Boolean) -> Unit = {},
-    onReadScreenAloud: () -> Unit = {}
+    onPickMediaFolder: () -> Unit = {}
 ) {
     var section by remember { mutableStateOf(SistemaSection.MEMORIA) }
 
@@ -258,26 +241,7 @@ fun SistemaScreen(
                     onUpdateVoiceCaptureMode = onUpdateVoiceCaptureMode,
                     onUpdatePalette = onUpdatePalette,
                     onUpdateConfirmSensitive = onUpdateConfirmSensitive,
-                    onUpdateShowInstallBanner = onUpdateShowInstallBanner,
-                    voiceState = voiceState,
-                    creatorVerified = creatorSecurityState.creatorVerified,
-                    onUpdateDoubleClapWake = onUpdateDoubleClapWake,
-                    onUpdateAutoLearnImportantMessages = onUpdateAutoLearnImportantMessages,
-                    onUpdateCustomSystemRules = onUpdateCustomSystemRules,
-                    onExportJsonBackup = onExportJsonBackup,
-                    onRequestCreatorUnlock = onRequestCreatorUnlock,
-                    onTestMicNow = onTestMicNow,
-                    elevenLabsVoices = elevenLabsVoices,
-                    elevenLabsStatus = elevenLabsStatus,
-                    isLoadingElevenLabsVoices = isLoadingElevenLabsVoices,
-                    onSaveAndTestElevenLabsKey = onSaveAndTestElevenLabsKey,
-                    onPreviewElevenLabsVoice = onPreviewElevenLabsVoice,
-                    onChooseElevenLabsVoice = onChooseElevenLabsVoice,
-                    onUsePhoneVoiceFallback = onUsePhoneVoiceFallback,
-                    onToggleDarkMode = onToggleDarkMode,
-                    onToggleLargeText = onToggleLargeText,
-                    onToggleLiveCaptions = onToggleLiveCaptions,
-                    onReadScreenAloud = onReadScreenAloud
+                    onUpdateShowInstallBanner = onUpdateShowInstallBanner
                 )
             }
         }

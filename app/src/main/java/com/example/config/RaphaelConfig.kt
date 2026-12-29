@@ -48,9 +48,7 @@ enum class HologramThemePalette(val label: String, val hex: String) {
     SAVANNA_GOLD("Ouro da Savana", "#F59E0B"),
     ATLAS_OCEAN("Atlântico & Ilhas", "#0EA5E9"),
     TERRA_RUBY("Terra & Vulcões", "#EF4444"),
-    BIJAGOS_TEAL("Bijagós Tropical", "#14B8A6"),
-    CHATGPT_DARK("Grafite Minimal (ChatGPT)", "#10A37F"),
-    AMBER_JARVIS("Âmbar HUD (JARVIS)", "#F59E0B")
+    BIJAGOS_TEAL("Bijagós Tropical", "#14B8A6")
 }
 
 enum class VoiceCaptureMode(val label: String) {
@@ -126,22 +124,7 @@ data class RaphaelSettings(
     val instanceId: String = "",
     val remoteBlocklistUrl: String = "",
     val isCopyBlocked: Boolean = false,
-    val creatorLockEnabled: Boolean = true,
-    // v4.1: double-clap wake, important-message learning, Creator live rules & per-agent AI routing
-    val doubleClapWakeEnabled: Boolean = false,
-    val autoLearnImportantMessages: Boolean = true,
-    val customSystemRules: String = "",
-    val chatProvider: String = "AUTO",
-    val researchProvider: String = "AUTO",
-    val automationProvider: String = "AUTO",
-    val mediaProvider: String = "AUTO",
-    val analysisProvider: String = "AUTO",
-    // Raphael Simões 4: visual accessibility, touchless hand gestures & ElevenLabs chosen voice name
-    val darkModeEnabled: Boolean = true,
-    val largeTextEnabled: Boolean = false,
-    val liveCaptionsEnabled: Boolean = true,
-    val handGestureEnabled: Boolean = false,
-    val elevenLabsVoiceName: String = ""
+    val creatorLockEnabled: Boolean = true
 )
 
 class RaphaelConfig(private val context: Context) {
@@ -212,19 +195,6 @@ class RaphaelConfig(private val context: Context) {
         val REMOTE_BLOCKLIST_URL = stringPreferencesKey("remote_blocklist_url")
         val IS_COPY_BLOCKED = booleanPreferencesKey("is_copy_blocked")
         val CREATOR_LOCK_ENABLED = booleanPreferencesKey("creator_lock_enabled")
-        val DOUBLE_CLAP_WAKE = booleanPreferencesKey("double_clap_wake_enabled")
-        val AUTO_LEARN_IMPORTANT_MSGS = booleanPreferencesKey("auto_learn_important_messages")
-        val CUSTOM_SYSTEM_RULES = stringPreferencesKey("custom_system_rules")
-        val CHAT_PROVIDER = stringPreferencesKey("role_chat_provider")
-        val RESEARCH_PROVIDER = stringPreferencesKey("role_research_provider")
-        val AUTOMATION_PROVIDER = stringPreferencesKey("role_automation_provider")
-        val MEDIA_PROVIDER = stringPreferencesKey("role_media_provider")
-        val ANALYSIS_PROVIDER = stringPreferencesKey("role_analysis_provider")
-        val DARK_MODE_ENABLED = booleanPreferencesKey("dark_mode_enabled")
-        val LARGE_TEXT_ENABLED = booleanPreferencesKey("large_text_enabled")
-        val LIVE_CAPTIONS_ENABLED = booleanPreferencesKey("live_captions_enabled")
-        val HAND_GESTURE_ENABLED = booleanPreferencesKey("hand_gesture_enabled")
-        val ELEVENLABS_VOICE_NAME = stringPreferencesKey("elevenlabs_voice_name")
     }
 
     private fun parseSettings(prefs: Preferences): RaphaelSettings {
@@ -303,20 +273,7 @@ class RaphaelConfig(private val context: Context) {
             instanceId = prefs[Keys.INSTANCE_ID] ?: "",
             remoteBlocklistUrl = prefs[Keys.REMOTE_BLOCKLIST_URL] ?: "",
             isCopyBlocked = prefs[Keys.IS_COPY_BLOCKED] ?: false,
-            creatorLockEnabled = prefs[Keys.CREATOR_LOCK_ENABLED] ?: true,
-            doubleClapWakeEnabled = prefs[Keys.DOUBLE_CLAP_WAKE] ?: false,
-            autoLearnImportantMessages = prefs[Keys.AUTO_LEARN_IMPORTANT_MSGS] ?: true,
-            customSystemRules = prefs[Keys.CUSTOM_SYSTEM_RULES] ?: "",
-            chatProvider = prefs[Keys.CHAT_PROVIDER] ?: "AUTO",
-            researchProvider = prefs[Keys.RESEARCH_PROVIDER] ?: "AUTO",
-            automationProvider = prefs[Keys.AUTOMATION_PROVIDER] ?: "AUTO",
-            mediaProvider = prefs[Keys.MEDIA_PROVIDER] ?: "AUTO",
-            analysisProvider = prefs[Keys.ANALYSIS_PROVIDER] ?: "AUTO",
-            darkModeEnabled = prefs[Keys.DARK_MODE_ENABLED] ?: true,
-            largeTextEnabled = prefs[Keys.LARGE_TEXT_ENABLED] ?: false,
-            liveCaptionsEnabled = prefs[Keys.LIVE_CAPTIONS_ENABLED] ?: true,
-            handGestureEnabled = prefs[Keys.HAND_GESTURE_ENABLED] ?: false,
-            elevenLabsVoiceName = prefs[Keys.ELEVENLABS_VOICE_NAME] ?: ""
+            creatorLockEnabled = prefs[Keys.CREATOR_LOCK_ENABLED] ?: true
         )
     }
 
@@ -395,19 +352,6 @@ class RaphaelConfig(private val context: Context) {
             prefs[Keys.REMOTE_BLOCKLIST_URL] = updated.remoteBlocklistUrl.trim()
             prefs[Keys.IS_COPY_BLOCKED] = updated.isCopyBlocked
             prefs[Keys.CREATOR_LOCK_ENABLED] = updated.creatorLockEnabled
-            prefs[Keys.DOUBLE_CLAP_WAKE] = updated.doubleClapWakeEnabled
-            prefs[Keys.AUTO_LEARN_IMPORTANT_MSGS] = updated.autoLearnImportantMessages
-            prefs[Keys.CUSTOM_SYSTEM_RULES] = updated.customSystemRules.take(2500)
-            prefs[Keys.CHAT_PROVIDER] = updated.chatProvider.ifBlank { "AUTO" }
-            prefs[Keys.RESEARCH_PROVIDER] = updated.researchProvider.ifBlank { "AUTO" }
-            prefs[Keys.AUTOMATION_PROVIDER] = updated.automationProvider.ifBlank { "AUTO" }
-            prefs[Keys.MEDIA_PROVIDER] = updated.mediaProvider.ifBlank { "AUTO" }
-            prefs[Keys.ANALYSIS_PROVIDER] = updated.analysisProvider.ifBlank { "AUTO" }
-            prefs[Keys.DARK_MODE_ENABLED] = updated.darkModeEnabled
-            prefs[Keys.LARGE_TEXT_ENABLED] = updated.largeTextEnabled
-            prefs[Keys.LIVE_CAPTIONS_ENABLED] = updated.liveCaptionsEnabled
-            prefs[Keys.HAND_GESTURE_ENABLED] = updated.handGestureEnabled
-            prefs[Keys.ELEVENLABS_VOICE_NAME] = updated.elevenLabsVoiceName.trim()
         }
     }
 }

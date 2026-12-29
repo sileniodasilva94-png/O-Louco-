@@ -1,6 +1,6 @@
 {
-  "name": "Raphael Simões 4",
-  "description": "Assistente futurista com esfera pulsante, oficina mecânica 3D de carros, gesto de mão pela câmera, pesquisa visual dupla, vídeos/músicas/imagens e voz ElevenLabs.",
+  "name": "RAPHAEL AI",
+  "description": "Assistente pessoal holográfico com voz contínua, memória persistente, pesquisa web, criação multimédia e automação Android.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

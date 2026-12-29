@@ -297,19 +297,7 @@ class AIOrchestrator(
         AiProviderType.THIRD_PARTY -> settings.thirdPartyEndpoint.isNotBlank() && settings.thirdPartyApiKey.isNotBlank()
     }
 
-    private fun resolveProvider(settings: RaphaelSettings, agent: RaphaelAgent = RaphaelAgent.PESSOAL): AiProvider {
-        val roleOverrideName = when (agent) {
-            RaphaelAgent.PESSOAL, RaphaelAgent.VOZ, RaphaelAgent.TRADUCAO, RaphaelAgent.ESCRITA -> settings.chatProvider
-            RaphaelAgent.PESQUISA -> settings.researchProvider
-            RaphaelAgent.VIDEO, RaphaelAgent.MUSICA, RaphaelAgent.IMAGENS -> settings.mediaProvider
-            RaphaelAgent.PROGRAMACAO -> settings.analysisProvider
-        }
-        if (roleOverrideName.isNotBlank() && roleOverrideName != "AUTO") {
-            val overrideType = runCatching { AiProviderType.valueOf(roleOverrideName) }.getOrNull()
-            if (overrideType != null && isProviderUsable(overrideType, settings)) {
-                return getProviderByType(overrideType)
-            }
-        }
+    private fun resolveProvider(settings: RaphaelSettings): AiProvider {
         if (isProviderUsable(settings.activeProvider, settings)) {
             return getProviderByType(settings.activeProvider)
         }
@@ -387,10 +375,6 @@ class AIOrchestrator(
             if (scheduleSummary.isNotBlank()) {
                 appendLine("\nContexto da Agenda:\n$scheduleSummary")
             }
-            if (settings.customSystemRules.isNotBlank()) {
-                appendLine("\nREGRAS & INSTRUÇÕES AO VIVO DO CRIADOR (Prioridade Alta):")
-                appendLine(settings.customSystemRules.trim())
-            }
         }
     }
 
@@ -441,7 +425,7 @@ class AIOrchestrator(
         }
         val history = memoryRepository.getRecentChatSnapshot(8).map { it.role to it.content }
         val primaryAgent = forcedAgent ?: detectPrimaryAgent(userInput)
-        val provider = resolveProvider(settings, primaryAgent)
+        val provider = resolveProvider(settings)
         if (primaryAgent == RaphaelAgent.IMAGENS) {
             return executeImageGeneration(userInput, settings, provider)
         }
@@ -827,7 +811,7 @@ class AIOrchestrator(
         question: String,
         settings: RaphaelSettings
     ): OrchestratorOutput {
-        val provider = resolveProvider(settings, RaphaelAgent.PROGRAMACAO)
+        val provider = resolveProvider(settings)
         val candidates = buildList {
             add(provider)
             if (geminiRestProvider.isConfigured(settings)) add(geminiRestProvider)

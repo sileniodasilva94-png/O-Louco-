@@ -75,20 +75,6 @@ data class CreationItemEntity(
     val createdAt: Long = System.currentTimeMillis()
 )
 
-@Entity(tableName = "mechanical_projects")
-data class MechanicalProjectEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    val name: String,
-    val carColorHex: String = "#00D9FF",
-    val wheelStyle: String = "ESPORTIVA",
-    val engineType: String = "V8_BITURBO",
-    val explodedAmount: Float = 0f,
-    val xRayEnabled: Boolean = false,
-    val referenceImageUri: String = "",
-    val notes: String = "",
-    val updatedAt: Long = System.currentTimeMillis()
-)
-
 @Dao
 interface MemoryDao {
     // Long-term persistent memory (independent of chat clear)
@@ -167,16 +153,6 @@ interface MemoryDao {
 
     @Delete
     suspend fun deleteCreation(item: CreationItemEntity)
-
-    // Mechanical 3D Car Projects (unlimited saved projects!)
-    @Query("SELECT * FROM mechanical_projects ORDER BY updatedAt DESC")
-    fun observeMechanicalProjects(): Flow<List<MechanicalProjectEntity>>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertMechanicalProject(project: MechanicalProjectEntity): Long
-
-    @Delete
-    suspend fun deleteMechanicalProject(project: MechanicalProjectEntity)
 }
 
 @Database(
@@ -185,10 +161,9 @@ interface MemoryDao {
         ChatMessageEntity::class,
         AgendaEventEntity::class,
         TaskEntity::class,
-        CreationItemEntity::class,
-        MechanicalProjectEntity::class
+        CreationItemEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class RaphaelDatabase : RoomDatabase() {
@@ -225,13 +200,19 @@ abstract class RaphaelDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS mechanical_projects")
+            }
+        }
+
         fun getInstance(context: Context): RaphaelDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     RaphaelDatabase::class.java,
                     "raphael_1988004.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build().also { INSTANCE = it }
             }
         }
@@ -244,7 +225,6 @@ class MemoryRepository(private val dao: MemoryDao) {
     val agendaEvents: Flow<List<AgendaEventEntity>> = dao.observeAgendaEvents()
     val tasks: Flow<List<TaskEntity>> = dao.observeTasks()
     val creations: Flow<List<CreationItemEntity>> = dao.observeCreations()
-    val mechanicalProjects: Flow<List<MechanicalProjectEntity>> = dao.observeMechanicalProjects()
 
     fun searchMemories(query: String): Flow<List<MemoryEntity>> =
         if (query.isBlank()) allMemories else dao.searchMemories(query)
@@ -319,12 +299,6 @@ class MemoryRepository(private val dao: MemoryDao) {
 
     suspend fun saveCreation(item: CreationItemEntity): Long = dao.insertCreation(item)
     suspend fun deleteCreation(item: CreationItemEntity) = dao.deleteCreation(item)
-
-    suspend fun saveMechanicalProject(project: MechanicalProjectEntity): Long =
-        dao.insertMechanicalProject(project.copy(updatedAt = System.currentTimeMillis()))
-
-    suspend fun deleteMechanicalProject(project: MechanicalProjectEntity) =
-        dao.deleteMechanicalProject(project)
 
     suspend fun ensureCreatorBaselineMemories() {
         val current = dao.getAllMemoriesOnce()

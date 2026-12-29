@@ -423,12 +423,9 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     @Volatile
     private var cachedWakeWordEnabled = false
     @Volatile
-    private var cachedDoubleClapEnabled = false
-    @Volatile
     private var speechLangFallbackActive = false
     @Volatile
     private var voskFailedThisSession = false
-    private val doubleClapDetector = DoubleClapDetector()
     private var recognizerReadyTimeoutJob: Job? = null
     private var audioMonitorJob: Job? = null
     private var voskJob: Job? = null
@@ -484,7 +481,6 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             val s = config.currentSettings()
             continuousMode = s.continuousListening
             cachedWakeWordEnabled = s.wakeWordEnabled
-            cachedDoubleClapEnabled = s.doubleClapWakeEnabled
         }
         startMicKeepAliveWatchdog()
     }
@@ -1268,18 +1264,6 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                     .build()
                 ttsHttpClient.newCall(req).execute().use { resp ->
-                    if (resp.code == 401) {
-                        RaphaelVoiceBus.update {
-                            it.copy(statusExplanation = "Chave ElevenLabs inválida. A usar voz normal do celular.")
-                        }
-                        return@runCatching null
-                    }
-                    if (resp.code == 402 || resp.code == 429) {
-                        RaphaelVoiceBus.update {
-                            it.copy(statusExplanation = "Sem créditos grátis ElevenLabs agora. A usar voz normal do celular.")
-                        }
-                        return@runCatching null
-                    }
                     val bytes = resp.body?.bytes()
                     if (!resp.isSuccessful || bytes == null || bytes.size < 512) return@runCatching null
                     val dir = File(cacheDir, "tts").apply { mkdirs() }
@@ -1573,7 +1557,6 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         startEnginesJob = serviceScope.launch {
             val settings = config.currentSettings()
             cachedWakeWordEnabled = settings.wakeWordEnabled
-            cachedDoubleClapEnabled = settings.doubleClapWakeEnabled
             if (!isActive || isSpeakingNow || userPausedListening) return@launch
             val online = isNetworkAvailable() && !settings.offlineAiMode
             val voskModelId = VoskOfflineSpeechManager.firstAvailableModelId(applicationContext, settings.voskModelId)
@@ -1719,16 +1702,6 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     val rms = sqrt(sumSq / read)
                     val normalized = (rms / 5500.0).toFloat().coerceIn(0f, 1f)
                     RaphaelVoiceBus.update { it.copy(audioLevel = normalized, activeEngineName = "AudioRecord + IA") }
-
-                    if (cachedDoubleClapEnabled && !inSpeech && doubleClapDetector.onFrame(rms, System.currentTimeMillis())) {
-                        directPushToTalk = true
-                        RaphaelVoiceBus.update {
-                            it.copy(
-                                phase = HologramPhase.LISTENING,
-                                statusExplanation = "Palma dupla detetada! A ouvir o seu comando..."
-                            )
-                        }
-                    }
 
                     val startThreshold = max(ambientRms * 2.4, 520.0)
                     val keepThreshold = max(ambientRms * 1.55, 360.0)
@@ -2140,16 +2113,6 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     val rms = sqrt(sumSq / read)
                     val level = (rms / 5000.0).toFloat().coerceIn(0f, 1f)
                     RaphaelVoiceBus.update { it.copy(audioLevel = level, activeEngineName = "Vosk Offline (${spec.shortLabel})") }
-
-                    if (cachedDoubleClapEnabled && doubleClapDetector.onFrame(rms, System.currentTimeMillis())) {
-                        directPushToTalk = true
-                        RaphaelVoiceBus.update {
-                            it.copy(
-                                phase = HologramPhase.LISTENING,
-                                statusExplanation = "Palma dupla detetada! Fale o seu comando..."
-                            )
-                        }
-                    }
 
                     val finalized = recognizer.acceptWaveForm(byteBuffer, read * 2)
                     if (finalized && myGen == engineGeneration.get()) {
