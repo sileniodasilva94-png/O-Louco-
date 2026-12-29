@@ -482,7 +482,8 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 },
                                 onTestOfflineSpeechOutput = {
                                     viewModel.speakText("Sistemas offline prontos, ${settings.userTitle}. Voz local operacional sem internet.")
-                                }
+                                },
+                                onOpenOllamaSettings = { navigateTo(RaphaelDestination.AiHub) }
                             )
                         }
 
@@ -628,7 +629,8 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onCheckRemoteBlocklistNow = viewModel::checkRemoteBlocklistNow,
                                 onSetLocalCopyBlocked = viewModel::setLocalCopyBlocked,
                                 onRequestEssentialPermissions = requestEssentialPermissions,
-                                onPickMediaFolder = { mediaFolderPickerLauncher.launch(null) }
+                                onPickMediaFolder = { mediaFolderPickerLauncher.launch(null) },
+                                onOpenOllamaSettings = { navigateTo(RaphaelDestination.AiHub) }
                             )
                         }
                     }

@@ -26,6 +26,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -51,6 +53,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -582,6 +585,7 @@ fun ChaveScreen(
     if (targetProvider != null) {
         val meta = ChaveProviderOptions.find { it.type == targetProvider }
         var draft by remember(targetProvider) { mutableStateOf(keyFor(targetProvider)) }
+        var showKey by remember(targetProvider) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editingProvider = null },
             containerColor = ElevatedHoloSurface,
@@ -603,7 +607,18 @@ fun ChaveScreen(
                         value = draft,
                         onValueChange = { draft = it },
                         label = { Text("API Key (${meta?.placeholderHint.orEmpty().ifBlank { "cole aqui" }})") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showKey = !showKey },
+                                modifier = Modifier.testTag("chave_dialog_visibility_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showKey) "Ocultar chave" else "Mostrar chave"
+                                )
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("chave_dialog_input")
                     )
@@ -665,6 +680,7 @@ fun ChaveScreen(
     // Dialog: Edit Web Search API key
     if (editingWebSearch) {
         var draft by remember { mutableStateOf(settings.webSearchApiKey) }
+        var showSearchKey by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editingWebSearch = false },
             containerColor = ElevatedHoloSurface,
@@ -680,7 +696,18 @@ fun ChaveScreen(
                         value = draft,
                         onValueChange = { draft = it },
                         label = { Text("Chave Tavily ou Brave") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (showSearchKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showSearchKey = !showSearchKey },
+                                modifier = Modifier.testTag("chave_websearch_visibility_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (showSearchKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showSearchKey) "Ocultar chave" else "Mostrar chave"
+                                )
+                            }
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("chave_websearch_input")
                     )

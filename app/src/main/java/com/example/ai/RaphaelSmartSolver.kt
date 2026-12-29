@@ -90,13 +90,13 @@ object RaphaelSmartSolver {
             }
         }
 
-        // 3. Common unit & digital storage conversions
-        val unitMatch = Regex("([0-9]+(?:[.,][0-9]+)?)\\s*(gb|mb|kb|km|quilometros?|m|metros?|cm|centimetros?|kg|quilos?|g|gramas?|c|celsius|graus?|f|fahrenheit|h|horas?|min|minutos?)\\s+(?:em|para|pra)\\s+(gb|mb|kb|km|quilometros?|m|metros?|cm|centimetros?|kg|quilos?|g|gramas?|c|celsius|graus?|f|fahrenheit|h|horas?|min|minutos?)").find(norm)
+        // 3. Common unit & digital storage conversions (canonicalized so mixed short/long forms always work)
+        val unitMatch = Regex("([0-9]+(?:[.,][0-9]+)?)\\s*(gb|mb|kb|km|quilometros?|cm|centimetros?|metros?|m|kg|quilos?|gramas?|g|celsius|graus?|c|fahrenheit|f|horas?|h|minutos?|min|segundos?|seg|s)\\s+(?:em|para|pra)\\s+(gb|mb|kb|km|quilometros?|cm|centimetros?|metros?|m|kg|quilos?|gramas?|g|celsius|graus?|c|fahrenheit|f|horas?|h|minutos?|min|segundos?|seg|s)\\b").find(norm)
         if (unitMatch != null) {
             val v = unitMatch.groupValues[1].replace(",", ".").toDoubleOrNull()
-            val from = unitMatch.groupValues[2].take(2)
-            val to = unitMatch.groupValues[3].take(2)
-            if (v != null) {
+            val from = canonicalUnit(unitMatch.groupValues[2])
+            val to = canonicalUnit(unitMatch.groupValues[3])
+            if (v != null && from != null && to != null) {
                 val converted = convertUnit(v, from, to)
                 if (converted != null) {
                     return "${formatNum(v)} ${unitMatch.groupValues[2]} = ${formatNum(converted.first)} ${converted.second}."
@@ -116,8 +116,10 @@ object RaphaelSmartSolver {
             .replace("?", "")
             .trim()
 
+        val hasBinaryOp = exprCandidate.any { it in "+-*/×÷^" } ||
+            Regex("[0-9)]\\s*x\\s*[0-9(]", RegexOption.IGNORE_CASE).containsMatchIn(exprCandidate)
         if (exprCandidate.matches(Regex("[0-9+\\-*/×÷^().,\\sx]+")) &&
-            exprCandidate.any { it in "+-*/×÷^x" } &&
+            hasBinaryOp &&
             exprCandidate.any { it.isDigit() }
         ) {
             val res = RaphaelToolbox.evaluateMath(exprCandidate)
@@ -132,23 +134,47 @@ object RaphaelSmartSolver {
         return null
     }
 
+    private fun canonicalUnit(raw: String): String? = when (raw.lowercase(Locale.ROOT).trim()) {
+        "km", "quilometro", "quilometros" -> "km"
+        "m", "metro", "metros" -> "m"
+        "cm", "centimetro", "centimetros" -> "cm"
+        "kg", "quilo", "quilos" -> "kg"
+        "g", "grama", "gramas" -> "g"
+        "c", "celsius", "grau", "graus" -> "c"
+        "f", "fahrenheit" -> "f"
+        "h", "hora", "horas" -> "h"
+        "min", "minuto", "minutos" -> "min"
+        "s", "seg", "segundo", "segundos" -> "s"
+        "gb" -> "gb"
+        "mb" -> "mb"
+        "kb" -> "kb"
+        else -> null
+    }
+
     private fun convertUnit(value: Double, from: String, to: String): Pair<Double, String>? {
         return when ("$from->$to") {
-            "km->m", "qu->me" -> (value * 1000.0) to "metros"
-            "m->km", "me->qu", "me->km" -> (value / 1000.0) to "km"
-            "m->cm", "me->ce" -> (value * 100.0) to "cm"
-            "cm->m", "ce->me" -> (value / 100.0) to "metros"
-            "kg->g", "qu->gr" -> (value * 1000.0) to "gramas"
-            "g->kg", "gr->qu", "gr->kg" -> (value / 1000.0) to "kg"
-            "c->f", "ce->fa", "gr->fa" -> (value * 9.0 / 5.0 + 32.0) to "°F"
-            "f->c", "fa->ce", "fa->gr" -> ((value - 32.0) * 5.0 / 9.0) to "°C"
-            "h->mi", "ho->mi" -> (value * 60.0) to "minutos"
-            "mi->h", "mi->ho" -> (value / 60.0) to "horas"
+            "km->m" -> (value * 1000.0) to "metros"
+            "m->km" -> (value / 1000.0) to "km"
+            "km->cm" -> (value * 100_000.0) to "cm"
+            "cm->km" -> (value / 100_000.0) to "km"
+            "m->cm" -> (value * 100.0) to "cm"
+            "cm->m" -> (value / 100.0) to "metros"
+            "kg->g" -> (value * 1000.0) to "gramas"
+            "g->kg" -> (value / 1000.0) to "kg"
+            "c->f" -> (value * 9.0 / 5.0 + 32.0) to "°F"
+            "f->c" -> ((value - 32.0) * 5.0 / 9.0) to "°C"
+            "h->min" -> (value * 60.0) to "minutos"
+            "min->h" -> (value / 60.0) to "horas"
+            "h->s" -> (value * 3600.0) to "segundos"
+            "s->h" -> (value / 3600.0) to "horas"
+            "min->s" -> (value * 60.0) to "segundos"
+            "s->min" -> (value / 60.0) to "minutos"
             "gb->mb" -> (value * 1024.0) to "MB"
             "mb->gb" -> (value / 1024.0) to "GB"
             "mb->kb" -> (value * 1024.0) to "KB"
             "kb->mb" -> (value / 1024.0) to "MB"
             "gb->kb" -> (value * 1024.0 * 1024.0) to "KB"
+            "kb->gb" -> (value / (1024.0 * 1024.0)) to "GB"
             else -> null
         }
     }

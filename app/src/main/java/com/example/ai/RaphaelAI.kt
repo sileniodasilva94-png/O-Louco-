@@ -277,14 +277,37 @@ class RaphaelAI(
             }
         }
         if (lowerStrippedUi == "rola para baixo" || lowerStrippedUi == "desce a tela" || lowerStrippedUi == "descer ecra") {
+            if (!uiAuto.isConnected()) {
+                val msg = "Serviço de Acessibilidade desligado. Ative em Sistema > Permissões para rolar o ecrã."
+                memoryRepository.addChatMessage("RAPHAEL", msg, "ACESSIBILIDADE", "AVISO")
+                return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+            }
             uiAuto.armSteps(listOf(com.example.system.UiActionStep.Scroll(forward = true)))
             val msg = "Automação armada: rolar ecrã para baixo."
             memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
             return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
         }
         if (lowerStrippedUi == "rola para cima" || lowerStrippedUi == "sobe a tela" || lowerStrippedUi == "subir ecra") {
+            if (!uiAuto.isConnected()) {
+                val msg = "Serviço de Acessibilidade desligado. Ative em Sistema > Permissões para rolar o ecrã."
+                memoryRepository.addChatMessage("RAPHAEL", msg, "ACESSIBILIDADE", "AVISO")
+                return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+            }
             uiAuto.armSteps(listOf(com.example.system.UiActionStep.Scroll(forward = false)))
             val msg = "Automação armada: rolar ecrã para cima."
+            memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
+            return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+        }
+        if (lowerStrippedUi == "volta atras" || lowerStrippedUi == "volta atrás" ||
+            lowerStrippedUi == "voltar atras" || lowerStrippedUi == "voltar atrás"
+        ) {
+            if (!uiAuto.isConnected()) {
+                val msg = "Serviço de Acessibilidade desligado. Ative em Sistema > Permissões para voltar atrás automaticamente."
+                memoryRepository.addChatMessage("RAPHAEL", msg, "ACESSIBILIDADE", "AVISO")
+                return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
+            }
+            uiAuto.armSteps(listOf(com.example.system.UiActionStep.GoBack))
+            val msg = "Automação armada: voltar ao ecrã anterior."
             memoryRepository.addChatMessage("RAPHAEL", msg, "AUTOMAÇÃO UI", "ACESSIBILIDADE")
             return OrchestratorOutput(msg, RaphaelAgent.PESSOAL, "ACESSIBILIDADE")
         }
@@ -547,34 +570,50 @@ class RaphaelAI(
                     actionFeedbacks.add(snap.readableSummary)
                 }
                 "UI_CLICK" -> if (rest.isNotBlank()) {
-                    com.example.system.RaphaelUiAutomationEngine.armSteps(
-                        listOf(com.example.system.UiActionStep.ClickLabel(rest))
-                    )
-                    actionFeedbacks.add("Automação armada para clicar em '$rest'.")
+                    if (!com.example.system.RaphaelUiAutomationEngine.isConnected()) {
+                        actionFeedbacks.add("Serviço de Acessibilidade desligado. Ative em Sistema > Permissões para clicar em '$rest'.")
+                    } else {
+                        com.example.system.RaphaelUiAutomationEngine.armSteps(
+                            listOf(com.example.system.UiActionStep.ClickLabel(rest))
+                        )
+                        actionFeedbacks.add("Automação armada para clicar em '$rest'.")
+                    }
                 }
                 "UI_INPUT" -> if (rest.isNotBlank()) {
-                    val inParts = rest.split("|", limit = 2)
-                    val targetHint = if (inParts.size == 2) inParts[0].trim() else ""
-                    val content = if (inParts.size == 2) inParts[1].trim() else inParts[0].trim()
-                    if (content.isNotBlank()) {
-                        com.example.system.RaphaelUiAutomationEngine.armSteps(
-                            listOf(com.example.system.UiActionStep.InputText(content, targetHint))
-                        )
-                        actionFeedbacks.add("Automação armada para preencher campo '${targetHint.ifBlank { "ativo" }}'.")
+                    if (!com.example.system.RaphaelUiAutomationEngine.isConnected()) {
+                        actionFeedbacks.add("Serviço de Acessibilidade desligado. Ative em Sistema > Permissões para preencher campos.")
+                    } else {
+                        val inParts = rest.split("|", limit = 2)
+                        val targetHint = if (inParts.size == 2) inParts[0].trim() else ""
+                        val content = if (inParts.size == 2) inParts[1].trim() else inParts[0].trim()
+                        if (content.isNotBlank()) {
+                            com.example.system.RaphaelUiAutomationEngine.armSteps(
+                                listOf(com.example.system.UiActionStep.InputText(content, targetHint))
+                            )
+                            actionFeedbacks.add("Automação armada para preencher campo '${targetHint.ifBlank { "ativo" }}'.")
+                        }
                     }
                 }
                 "UI_SCROLL" -> {
-                    val forward = !arg1.equals("up", true) && !arg1.equals("cima", true)
-                    com.example.system.RaphaelUiAutomationEngine.armSteps(
-                        listOf(com.example.system.UiActionStep.Scroll(forward))
-                    )
-                    actionFeedbacks.add("Automação armada para rolar o ecrã.")
+                    if (!com.example.system.RaphaelUiAutomationEngine.isConnected()) {
+                        actionFeedbacks.add("Serviço de Acessibilidade desligado. Ative em Sistema > Permissões para rolar o ecrã.")
+                    } else {
+                        val forward = !arg1.equals("up", true) && !arg1.equals("cima", true)
+                        com.example.system.RaphaelUiAutomationEngine.armSteps(
+                            listOf(com.example.system.UiActionStep.Scroll(forward))
+                        )
+                        actionFeedbacks.add("Automação armada para rolar o ecrã.")
+                    }
                 }
                 "UI_BACK" -> {
-                    com.example.system.RaphaelUiAutomationEngine.armSteps(
-                        listOf(com.example.system.UiActionStep.GoBack)
-                    )
-                    actionFeedbacks.add("Automação armada para voltar atrás.")
+                    if (!com.example.system.RaphaelUiAutomationEngine.isConnected()) {
+                        actionFeedbacks.add("Serviço de Acessibilidade desligado. Ative em Sistema > Permissões para voltar atrás.")
+                    } else {
+                        com.example.system.RaphaelUiAutomationEngine.armSteps(
+                            listOf(com.example.system.UiActionStep.GoBack)
+                        )
+                        actionFeedbacks.add("Automação armada para voltar atrás.")
+                    }
                 }
                 "LIGAR" -> if (rest.isNotBlank()) {
                     if (settings.confirmSensitiveActions) {

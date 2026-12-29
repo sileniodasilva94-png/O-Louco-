@@ -366,6 +366,11 @@ class AIOrchestrator(
             appendLine("- [ACAO:LANTERNA:on|off]")
             appendLine("- [ACAO:VOLUME:subir|descer|silencio]")
             appendLine("- [ACAO:CAST]")
+            appendLine("- [ACAO:UI_INSPECT] (ler botões e campos visíveis no ecrã ativo via Acessibilidade)")
+            appendLine("- [ACAO:UI_CLICK:TextoDoBotao] (tocar num botão na app aberta)")
+            appendLine("- [ACAO:UI_INPUT:Campo|Texto] (preencher campo de texto não sensível)")
+            appendLine("- [ACAO:UI_SCROLL:baixo|cima]")
+            appendLine("- [ACAO:UI_BACK]")
             if (installedAppsSummary.isNotBlank()) {
                 appendLine("Aplicações instaladas: $installedAppsSummary")
             }
@@ -477,14 +482,14 @@ class AIOrchestrator(
         if (primaryAgent == RaphaelAgent.PESQUISA) {
             val apiKey = settings.webSearchApiKey.ifBlank { settings.tavilySearchApiKey.ifBlank { settings.braveSearchApiKey } }
             val (fetchedSources, fetchedImages) = coroutineScope {
-                val srcJob = async { withTimeoutOrNull(5500L) { performWebResearch(userInput, apiKey) }.orEmpty() }
-                val imgJob = async { withTimeoutOrNull(4500L) { WebContentExtractor.fetchReferenceImages(userInput, limit = 4) }.orEmpty() }
+                val srcJob = async { withTimeoutOrNull(4500L) { performWebResearch(userInput, apiKey) }.orEmpty() }
+                val imgJob = async { withTimeoutOrNull(3500L) { WebContentExtractor.fetchReferenceImages(userInput, limit = 4) }.orEmpty() }
                 srcJob.await() to imgJob.await()
             }
             sources = fetchedSources
             researchImages = fetchedImages
             // Extract actual readable content from the top 2 sites in parallel with a tight cap
-            val extractedPages = withTimeoutOrNull(4800L) {
+            val extractedPages = withTimeoutOrNull(3000L) {
                 WebContentExtractor.fetchTopPagesContent(sources.map { it.url }, maxPages = 2)
             }.orEmpty()
             val allSnippets = sources.map { it.snippet } + extractedPages.map { it.textSnippet }
@@ -739,7 +744,10 @@ class AIOrchestrator(
         }
         onStepProgress(steps.toList())
 
-        val sources = performWebResearch(userInput, settings.webSearchApiKey)
+        val missionSearchKey = settings.webSearchApiKey.ifBlank {
+            settings.tavilySearchApiKey.ifBlank { settings.braveSearchApiKey }
+        }
+        val sources = performWebResearch(userInput, missionSearchKey)
         steps[0] = steps[0].copy(completed = true)
         onStepProgress(steps.toList())
 
@@ -1024,20 +1032,24 @@ class AIOrchestrator(
             }
         }
         for (opt in orderedOptional) {
-            val res = if (opt.type == AiProviderType.GEMINI_REST && agent == RaphaelAgent.PESQUISA) {
-                geminiRestProvider.generateTextWithGrounding(systemPrompt, userPrompt, history, settings)
-            } else {
-                opt.generateText(systemPrompt, userPrompt, history, settings)
-            }
+            val res = withTimeoutOrNull(12_000L) {
+                if (opt.type == AiProviderType.GEMINI_REST && agent == RaphaelAgent.PESQUISA) {
+                    geminiRestProvider.generateTextWithGrounding(systemPrompt, userPrompt, history, settings)
+                } else {
+                    opt.generateText(systemPrompt, userPrompt, history, settings)
+                }
+            } ?: AiTextResult(false, "", opt.displayName, errorMessage = "${opt.displayName}: tempo esgotado")
             if (res.success) return res
             res.errorMessage?.let { errorLog.add(it) }
             lastError = res
         }
 
         if (settings.ollamaBaseUrl.isNotBlank()) {
-            val ollamaRes = KeylessAiEngines.generateOllamaText(
-                httpClient, settings.ollamaBaseUrl, settings.ollamaModel, systemPrompt, userPrompt, history
-            )
+            val ollamaRes = withTimeoutOrNull(10_000L) {
+                KeylessAiEngines.generateOllamaText(
+                    httpClient, settings.ollamaBaseUrl, settings.ollamaModel, systemPrompt, userPrompt, history
+                )
+            } ?: AiTextResult(false, "", "Ollama", errorMessage = "Ollama: tempo esgotado")
             if (ollamaRes.success) return ollamaRes
             ollamaRes.errorMessage?.let { errorLog.add(it) }
             lastError = ollamaRes
@@ -1052,7 +1064,7 @@ class AIOrchestrator(
         }.map { it.trim().ifBlank { "openai" } }.distinct().take(2)
 
         for (model in models) {
-            val res = withTimeoutOrNull(11_000L) {
+            val res = withTimeoutOrNull(8_500L) {
                 KeylessAiEngines.generatePollinationsText(httpClient, model, systemPrompt, userPrompt, history)
             } ?: AiTextResult(false, "", "Pollinations ($model)", errorMessage = "Tempo esgotado")
             if (res.success) return res

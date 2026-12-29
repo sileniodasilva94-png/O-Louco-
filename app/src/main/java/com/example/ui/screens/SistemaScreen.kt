@@ -135,7 +135,8 @@ fun SistemaScreen(
     onCheckRemoteBlocklistNow: () -> Unit = {},
     onSetLocalCopyBlocked: (Boolean) -> Unit = {},
     onRequestEssentialPermissions: () -> Unit = {},
-    onPickMediaFolder: () -> Unit = {}
+    onPickMediaFolder: () -> Unit = {},
+    onOpenOllamaSettings: () -> Unit = {}
 ) {
     var section by remember { mutableStateOf(SistemaSection.MEMORIA) }
 
@@ -191,7 +192,8 @@ fun SistemaScreen(
                 onDeleteModel = onDeleteVoskModel,
                 onSelectModel = onSelectVoskModel,
                 onTestOfflineVoiceCapture = onTestOfflineVoiceCapture,
-                onTestOfflineSpeechOutput = onTestOfflineSpeechOutput
+                onTestOfflineSpeechOutput = onTestOfflineSpeechOutput,
+                onOpenOllamaSettings = onOpenOllamaSettings
             )
 
             SistemaSection.CONTROLOS -> ControlsSubView(

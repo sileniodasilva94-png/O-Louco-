@@ -426,6 +426,8 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     private var speechLangFallbackActive = false
     @Volatile
     private var voskFailedThisSession = false
+    @Volatile
+    private var consecutiveRecognizerErrors = 0
     private var recognizerReadyTimeoutJob: Job? = null
     private var audioMonitorJob: Job? = null
     private var voskJob: Job? = null
@@ -1898,11 +1900,11 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     isRecognizerActive = false
                 }
                 if (speechRecognizer == null) {
-                    speechRecognizer = SpeechRecognizer.createSpeechRecognizer(applicationContext).apply {
-                        setRecognitionListener(createOfflineRecognitionListener(myGen))
-                    }
+                    speechRecognizer = SpeechRecognizer.createSpeechRecognizer(applicationContext)
                 }
                 if (isRecognizerActive) return@post
+                // Always rebind listener with the current generation so callbacks are never dropped on reuse.
+                speechRecognizer?.setRecognitionListener(createOfflineRecognitionListener(myGen))
 
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -2214,6 +2216,8 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
 
     private fun pauseAllAudioCaptureForSpeech() {
         engineGeneration.incrementAndGet()
+        recognizerReadyTimeoutJob?.cancel()
+        recognizerReadyTimeoutJob = null
         startEnginesJob?.cancel()
         startEnginesJob = null
         audioMonitorJob?.cancel()
@@ -2260,6 +2264,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     private fun createOfflineRecognitionListener(myGen: Long) = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
             if (myGen == engineGeneration.get()) {
+                consecutiveRecognizerErrors = 0
                 recognizerReadyTimeoutJob?.cancel()
                 recognizerReadyTimeoutJob = null
                 lastMicActivityAtMs = System.currentTimeMillis()
@@ -2317,7 +2322,32 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             recognizerReadyTimeoutJob = null
             val errLabel = RaphaelVoiceBus.speechErrorLabel(error)
             if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                consecutiveRecognizerErrors++
                 RaphaelVoiceBus.update { it.copy(lastErrorLabel = errLabel, statusExplanation = errLabel) }
+                if (consecutiveRecognizerErrors >= 2) {
+                    consecutiveRecognizerErrors = 0
+                    val voskModelId = VoskOfflineSpeechManager.firstAvailableModelId(applicationContext, "pt")
+                    if (voskModelId != null && !voskFailedThisSession) {
+                        RaphaelVoiceBus.update {
+                            it.copy(
+                                lastErrorLabel = "",
+                                statusExplanation = "A mudar automaticamente para Vosk Offline..."
+                            )
+                        }
+                        startVoskOfflineEngine(forceRestart = true, modelId = voskModelId)
+                        return
+                    }
+                    if (isFirebaseReady(applicationContext) && isNetworkAvailable()) {
+                        RaphaelVoiceBus.update {
+                            it.copy(
+                                lastErrorLabel = "",
+                                statusExplanation = "A mudar automaticamente para captação independente..."
+                            )
+                        }
+                        startIndependentContinuousAudioEngine(forceRestart = true)
+                        return
+                    }
+                }
             }
             if (continuousMode) {
                 val backoffMs = when (error) {
@@ -2356,6 +2386,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
 
         override fun onResults(results: Bundle?) {
             if (myGen != engineGeneration.get()) return
+            consecutiveRecognizerErrors = 0
             isRecognizerActive = false
             lastMicActivityAtMs = System.currentTimeMillis()
             if (isSpeakingNow || userPausedListening || pausedForDialog) return
