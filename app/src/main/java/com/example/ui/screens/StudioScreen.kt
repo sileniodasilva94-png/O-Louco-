@@ -641,24 +641,66 @@ private fun ResearchSubView(
                 )
             }
         } else {
-            items(results) { src ->
+            val visualResults = results.filter { it.url.startsWith("https://") || it.url.startsWith("http://") }.take(2)
+            items(visualResults.size) { index ->
+                val src = visualResults[index]
+                val refImg = allImages.getOrNull(index) ?: allImages.firstOrNull()
+                val accent = if (index == 0) MaterialTheme.colorScheme.primary else HoloEmerald
                 Card(
                     colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
-                    border = BorderStroke(1.dp, HoloPanelBorder),
-                    modifier = Modifier.fillMaxWidth()
+                    border = BorderStroke(1.5.dp, accent.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth().testTag("research_visual_card_${index + 1}")
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(text = src.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!refImg.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(152.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(DeepSpaceSurface)
+                            ) {
+                                SubcomposeAsyncImage(
+                                    model = refImg,
+                                    contentDescription = "Imagem de referência: ${src.title}",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                IconButton(
+                                    onClick = { onOpenInAppImage(refImg, src.title) },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(6.dp)
+                                        .background(AbyssalVoid.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+                                ) {
+                                    Icon(Icons.Default.ImageSearch, "Ampliar imagem", tint = accent, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        Text(
+                            text = "${index + 1}. ${src.title}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = accent
+                        )
                         if (src.snippet.isNotBlank()) {
-                            Text(text = src.snippet, style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = src.snippet.take(180),
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = { onOpenInAppWeb(src.url, src.title) }
+                                onClick = { onOpenInAppWeb(src.url, src.title) },
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Default.Public, null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text("Ler no App")
+                                Icon(Icons.Default.Public, null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Abrir Link")
+                            }
+                            if (!refImg.isNullOrBlank()) {
+                                OutlinedButton(onClick = { onDownloadImage(refImg, "Pesquisa_${index + 1}") }) {
+                                    Icon(Icons.Default.Download, "Salvar imagem", modifier = Modifier.size(16.dp))
+                                }
                             }
                         }
                     }

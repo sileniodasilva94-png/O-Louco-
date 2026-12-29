@@ -61,18 +61,37 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
+import com.example.openjarvis.OpenJarvisRouter
+import com.example.openjarvis.OpenJarvisViewModel
 import com.example.ui.RaphaelViewModel
 import com.example.ui.screens.AiHubScreen
 import com.example.ui.screens.ChaveScreen
 import com.example.ui.screens.HojeScreen
+import com.example.ui.screens.MechanicalWorkshopScreen
 import com.example.ui.screens.OfflineModeScreen
+import com.example.ui.screens.OpenJarvisAgentsScreen
+import com.example.ui.screens.OpenJarvisBriefingScreen
+import com.example.ui.screens.OpenJarvisDashboardScreen
+import com.example.ui.screens.OpenJarvisDataSourcesScreen
+import com.example.ui.screens.OpenJarvisDrawerContent
+import com.example.ui.screens.OpenJarvisSettingsScreen
+import com.example.ui.screens.OpenJarvisSkillsMemoryScreen
+import com.example.ui.screens.OpenJarvisTerminalScreen
 import com.example.ui.screens.RaphaelHubScreen
 import com.example.ui.screens.SistemaScreen
 import com.example.ui.screens.StudioScreen
+import com.example.ui.screens.WhatsAppChannelsScreen
 import com.example.ui.theme.AbyssalVoid
 import com.example.ui.theme.DeepSpaceSurface
 import com.example.ui.theme.RaphaelTheme
 import com.example.voice.RaphaelVoiceService
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 sealed class RaphaelDestination(
     val route: String,
@@ -95,20 +114,47 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val viewModel: RaphaelViewModel = viewModel()
+            val ojViewModel: OpenJarvisViewModel = viewModel()
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 
             RaphaelTheme(palette = settings.hologramPalette) {
-                RaphaelAppShell(viewModel = viewModel)
+                RaphaelAppShell(viewModel = viewModel, ojViewModel = ojViewModel)
             }
         }
     }
 }
 
 @Composable
-private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
+private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvisViewModel) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    val ojConfig by ojViewModel.config.collectAsStateWithLifecycle()
+    val ojSkills by ojViewModel.skills.collectAsStateWithLifecycle()
+    val ojDataSources by ojViewModel.dataSources.collectAsStateWithLifecycle()
+    val ojTelemetry by ojViewModel.telemetry.collectAsStateWithLifecycle()
+    val ojLearningEvents by ojViewModel.learningEvents.collectAsStateWithLifecycle()
+    val ojLearningProposal by ojViewModel.learningProposal.collectAsStateWithLifecycle()
+    val ojHasRollback by ojViewModel.hasRollbackSnapshot.collectAsStateWithLifecycle()
+    val ojProjects by ojViewModel.projects.collectAsStateWithLifecycle()
+    val ojActiveProjId by ojViewModel.activeProjectId.collectAsStateWithLifecycle()
+    val ojTasks by ojViewModel.tasks.collectAsStateWithLifecycle()
+    val ojAudit by ojViewModel.auditLog.collectAsStateWithLifecycle()
+    val ojThreads by ojViewModel.threads.collectAsStateWithLifecycle()
+    val ojVoices by ojViewModel.voices.collectAsStateWithLifecycle()
+    val ojTemplates by ojViewModel.waTemplates.collectAsStateWithLifecycle()
+    val ojDiagnostics by ojViewModel.diagnostics.collectAsStateWithLifecycle()
+    val ojBenchmarks by ojViewModel.benchmarks.collectAsStateWithLifecycle()
+    val ojWeather by ojViewModel.weatherSummary.collectAsStateWithLifecycle()
+    val ojBattery by ojViewModel.batteryPercent.collectAsStateWithLifecycle()
+    val ojThermal by ojViewModel.thermalStatus.collectAsStateWithLifecycle()
+    val ojBanner by ojViewModel.bannerMessage.collectAsStateWithLifecycle()
+    val ojReactSteps by ojViewModel.reactSteps.collectAsStateWithLifecycle()
+    val isOnlineNow = remember(ojTelemetry.size) { OpenJarvisRouter.isOnline(context) }
+    var showGuideDialog by remember { mutableStateOf(false) }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val voiceState by viewModel.voiceState.collectAsStateWithLifecycle()
@@ -174,6 +220,33 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
     ) { treeUri ->
         if (treeUri != null) {
             viewModel.saveMediaTreeUri(treeUri)
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val json = ojViewModel.exportBackupJson(memories.map { it.title to it.content })
+                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                ojViewModel.postBanner("Backup exportado com segurança (chaves protegidas excluídas).")
+            }.onFailure { ojViewModel.postBanner("Falha ao exportar backup.") }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }.orEmpty()
+                ojViewModel.importBackupJson(text) { title, content ->
+                    if (title.isNotBlank() && content.isNotBlank()) {
+                        viewModel.addOrUpdateMemory("FATO", title, content, 3)
+                    }
+                }
+            }.onFailure { ojViewModel.postBanner("Falha ao ler arquivo de backup.") }
         }
     }
 
@@ -244,6 +317,28 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
         }
     }
 
+    LaunchedEffect(ojBanner) {
+        val msg = ojBanner
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            ojViewModel.clearBanner()
+        }
+    }
+
+    var pendingTelemetry by remember { mutableStateOf<Triple<String, Long, Boolean>?>(null) }
+    val latestRaphaelMsg = chatMessages.lastOrNull { it.role == "RAPHAEL" }
+    var lastObservedRaphaelId by remember { mutableStateOf(latestRaphaelMsg?.id ?: -1L) }
+    LaunchedEffect(latestRaphaelMsg?.id) {
+        val pending = pendingTelemetry
+        val reply = latestRaphaelMsg
+        if (pending != null && reply != null && reply.id != lastObservedRaphaelId) {
+            val elapsed = (System.currentTimeMillis() - pending.second).coerceAtLeast(15L)
+            ojViewModel.recordRequestTelemetry(pending.first, reply.content, elapsed, pending.third)
+            pendingTelemetry = null
+        }
+        lastObservedRaphaelId = reply?.id ?: lastObservedRaphaelId
+    }
+
     LaunchedEffect(pendingOpenMedia) {
         val match = pendingOpenMedia ?: return@LaunchedEffect
         activeViewer = when {
@@ -283,6 +378,38 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
         return
     }
 
+    val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
+    val navigateRoute: (String) -> Unit = { route ->
+        scope.launch { drawerState.close() }
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            OpenJarvisDrawerContent(
+                currentRoute = currentDestination?.route ?: "raphael",
+                activeAgent = ojConfig.activeAgent,
+                activeModelId = ojConfig.activeModelId,
+                threads = ojThreads,
+                onNewChat = {
+                    scope.launch { drawerState.close() }
+                    viewModel.clearVisualChatOnly()
+                    ojViewModel.startNewConversationThread()
+                    navigateRoute(RaphaelDestination.Raphael.route)
+                },
+                onNavigate = navigateRoute,
+                onOpenGuide = {
+                    scope.launch { drawerState.close() }
+                    showGuideDialog = true
+                }
+            )
+        }
+    ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 640.dp
 
@@ -366,9 +493,20 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onToggleContinuous = { enabled ->
                                     viewModel.toggleContinuousListening(enabled, hasMicPermission)
                                 },
-                                onSendCommand = { text -> viewModel.sendCommand(text) },
+                                onSendCommand = { text ->
+                                    val started = System.currentTimeMillis()
+                                    val decision = ojViewModel.analyzePromptBeforeSend(text)
+                                    pendingTelemetry = Triple(text, started, decision.useLocal)
+                                    viewModel.sendCommand(text)
+                                },
                                 onVoiceIntentResult = viewModel::handleVoiceIntentResult,
-                                onSpeakText = viewModel::speakText,
+                                onSpeakText = { txt ->
+                                    if (ojConfig.elevenLabsConnected && ojConfig.elevenLabsVoiceId.isNotBlank()) {
+                                        ojViewModel.speakWithElevenLabs(txt)
+                                    } else {
+                                        viewModel.speakText(txt)
+                                    }
+                                },
                                 onExportPdf = viewModel::exportPdf,
                                 onAnalyzePhoto = { uri, q -> viewModel.analyzeSelectedImage(uri, q) },
                                 onAnalyzeVideo = { uri, q -> viewModel.analyzeSelectedVideo(uri, q) },
@@ -402,7 +540,15 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 },
                                 onOpenInAppAudio = { uri, title ->
                                     activeViewer = com.example.ui.components.InAppViewerPayload.Audio(uri, title)
-                                }
+                                },
+                                onOpenDrawer = openDrawer,
+                                usePulsingSphere = ojConfig.usePulsingSphere,
+                                wakeWordEnabled = ojConfig.wakeWordEnabled,
+                                activeAgentLabel = ojConfig.activeAgent.shortTitle,
+                                activeModelLabel = ojConfig.activeModelId,
+                                batteryPercent = ojBattery,
+                                isOnline = isOnlineNow,
+                                lastRoutingDecision = ojConfig.lastRoutingDecision
                             )
                         }
 
@@ -633,10 +779,224 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel) {
                                 onOpenOllamaSettings = { navigateTo(RaphaelDestination.AiHub) }
                             )
                         }
+
+                        // --- Stanford OpenJarvis + ElevenLabs + Mecânico 3D + WhatsApp Business Cloud Routes ---
+                        composable("oj_dashboard") {
+                            OpenJarvisDashboardScreen(
+                                config = ojConfig,
+                                telemetry = ojTelemetry,
+                                batteryPercent = ojBattery,
+                                thermalStatus = ojThermal,
+                                onOpenDrawer = openDrawer,
+                                onRefresh = ojViewModel::refreshDeviceTelemetry
+                            )
+                        }
+                        composable("oj_agents") {
+                            OpenJarvisAgentsScreen(
+                                config = ojConfig,
+                                reactSteps = ojReactSteps,
+                                onOpenDrawer = openDrawer,
+                                onSelectAgent = ojViewModel::selectAgent,
+                                onSelectWorkMode = ojViewModel::selectWorkMode,
+                                onApplyPreset = ojViewModel::applyPreset,
+                                onOpenMechanic = { navigateRoute("oj_mechanic") },
+                                onOpenChat = { navigateRoute(RaphaelDestination.Raphael.route) }
+                            )
+                        }
+                        composable("oj_mechanic") {
+                            val activeProj = ojProjects.firstOrNull { it.id == ojActiveProjId } ?: ojViewModel.getActiveProject()
+                            MechanicalWorkshopScreen(
+                                projects = ojProjects,
+                                activeProject = activeProj,
+                                handGestureEnabled = ojConfig.handGestureEnabled,
+                                onOpenDrawer = openDrawer,
+                                onToggleHandGesture = ojViewModel::setHandGestureEnabled,
+                                onSelectProject = ojViewModel::selectProject,
+                                onCreateProject = ojViewModel::createNewProject,
+                                onDeleteProject = ojViewModel::deleteProject,
+                                onUpdateProject = ojViewModel::updateActiveProject,
+                                onAskMechanicAboutPart = { part ->
+                                    val q = "Explica a peça ${part.name} (${part.system}) de um carro ${activeProj.engineType} com imagem de referência e link."
+                                    ojViewModel.analyzePromptBeforeSend(q)
+                                    viewModel.sendCommand(q)
+                                    navigateRoute(RaphaelDestination.Raphael.route)
+                                }
+                            )
+                        }
+                        composable("oj_memory") {
+                            OpenJarvisSkillsMemoryScreen(
+                                initialTab = 1,
+                                skills = ojSkills,
+                                memories = memories,
+                                onOpenDrawer = openDrawer,
+                                onToggleSkill = ojViewModel::toggleSkill,
+                                onAddSkill = { n, d -> ojViewModel.addSkill(n, d) },
+                                onDeleteSkill = ojViewModel::deleteSkill,
+                                onImportSkill = ojViewModel::importSkillFromUrlOrText,
+                                onAddMemory = { t, c -> viewModel.addOrUpdateMemory("FATO", t, c, 4) },
+                                onDeleteMemory = viewModel::deleteMemory,
+                                onCompressMemory = {
+                                    val summary = chatMessages.takeLast(12).joinToString(" | ") { "${it.role}: ${it.content.take(60)}" }
+                                    if (summary.isNotBlank()) {
+                                        viewModel.addOrUpdateMemory("FATO", "Resumo comprimido da conversa", summary.take(480), 4)
+                                        ojViewModel.postBanner("Conversa longa comprimida na memória permanente!")
+                                    } else {
+                                        ojViewModel.postBanner("Sem mensagens recentes para comprimir.")
+                                    }
+                                },
+                                onExportBackup = { exportBackupLauncher.launch("raphael_backup.json") },
+                                onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/*")) }
+                            )
+                        }
+                        composable("oj_skills") {
+                            OpenJarvisSkillsMemoryScreen(
+                                initialTab = 0,
+                                skills = ojSkills,
+                                memories = memories,
+                                onOpenDrawer = openDrawer,
+                                onToggleSkill = ojViewModel::toggleSkill,
+                                onAddSkill = { n, d -> ojViewModel.addSkill(n, d) },
+                                onDeleteSkill = ojViewModel::deleteSkill,
+                                onImportSkill = ojViewModel::importSkillFromUrlOrText,
+                                onAddMemory = { t, c -> viewModel.addOrUpdateMemory("FATO", t, c, 4) },
+                                onDeleteMemory = viewModel::deleteMemory,
+                                onCompressMemory = { ojViewModel.postBanner("Use a aba Memória para comprimir conversas.") },
+                                onExportBackup = { exportBackupLauncher.launch("raphael_backup.json") },
+                                onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/*")) }
+                            )
+                        }
+                        composable("oj_sources") {
+                            OpenJarvisDataSourcesScreen(
+                                dataSources = ojDataSources,
+                                memories = memories,
+                                notifications = notifications,
+                                onOpenDrawer = openDrawer,
+                                onToggleSource = { id -> ojViewModel.toggleDataSource(id) },
+                                onSyncSource = ojViewModel::syncDataSource
+                            )
+                        }
+                        composable("oj_briefing") {
+                            OpenJarvisBriefingScreen(
+                                config = ojConfig,
+                                weatherSummary = ojWeather,
+                                agendaEvents = agendaEvents,
+                                tasks = tasks,
+                                notifications = notifications,
+                                projects = ojProjects,
+                                onOpenDrawer = openDrawer,
+                                onRefreshBriefing = ojViewModel::refreshWeather,
+                                onListenBriefing = { digest ->
+                                    if (ojConfig.elevenLabsConnected && ojConfig.elevenLabsVoiceId.isNotBlank()) {
+                                        ojViewModel.speakWithElevenLabs(digest)
+                                    } else {
+                                        viewModel.speakText(digest)
+                                    }
+                                },
+                                onScheduleBriefing = ojViewModel::scheduleMorningBriefing
+                            )
+                        }
+                        composable("oj_terminal") {
+                            OpenJarvisTerminalScreen(
+                                config = ojConfig,
+                                memoryCount = memories.size,
+                                skillsCount = ojSkills.size,
+                                onOpenDrawer = openDrawer,
+                                onRunAsk = { q ->
+                                    ojViewModel.analyzePromptBeforeSend(q)
+                                    viewModel.sendCommand(q)
+                                    navigateRoute(RaphaelDestination.Raphael.route)
+                                },
+                                onOpenChat = { navigateRoute(RaphaelDestination.Raphael.route) },
+                                onOpenBriefing = { navigateRoute("oj_briefing") },
+                                onRunDoctor = { ojViewModel.runDoctor(memories.size); navigateRoute("oj_settings") },
+                                onRunBench = { ojViewModel.runBench(); navigateRoute("oj_settings") },
+                                onToggleServe = { ojViewModel.toggleLocalServe(ojConfig.servePort) },
+                                onOpenSettings = { navigateRoute("oj_settings") }
+                            )
+                        }
+                        composable("oj_channels") {
+                            WhatsAppChannelsScreen(
+                                config = ojConfig,
+                                templates = ojTemplates,
+                                tasks = ojTasks,
+                                auditLog = ojAudit,
+                                onOpenDrawer = openDrawer,
+                                onSaveWaCreds = ojViewModel::saveWhatsAppCredentials,
+                                onTestWa = ojViewModel::testWhatsAppConnection,
+                                onLoadTemplates = ojViewModel::loadWhatsAppTemplates,
+                                onSendWaText = ojViewModel::sendWhatsAppText,
+                                onSendWaTemplate = ojViewModel::sendWhatsAppTemplate,
+                                onSimulateCommand = ojViewModel::simulateIncomingWhatsAppCommand,
+                                onCancelTask = ojViewModel::cancelTask,
+                                onSaveTestTelegram = ojViewModel::saveAndTestTelegram,
+                                onSendTelegram = ojViewModel::sendTelegramTestMessage,
+                                onSaveTestDiscord = ojViewModel::saveAndTestDiscord
+                            )
+                        }
+                        composable("oj_settings") {
+                            OpenJarvisSettingsScreen(
+                                config = ojConfig,
+                                voices = ojVoices,
+                                learningEvents = ojLearningEvents,
+                                learningProposal = ojLearningProposal,
+                                hasRollbackSnapshot = ojHasRollback,
+                                diagnostics = ojDiagnostics,
+                                benchmarks = ojBenchmarks,
+                                memoryCount = memories.size,
+                                projectCount = ojProjects.size,
+                                onOpenDrawer = openDrawer,
+                                onSelectPart = ojViewModel::selectPart,
+                                onSelectModel = ojViewModel::selectModel,
+                                onSetTemperature = ojViewModel::setTemperature,
+                                onSetFastMode = ojViewModel::setFastMode,
+                                onSetRoutingThreshold = ojViewModel::setRoutingThreshold,
+                                onSetPerformanceProfile = ojViewModel::setPerformanceProfile,
+                                onSaveEngineConfig = ojViewModel::saveEngineConfig,
+                                onTestRemoteServer = ojViewModel::testRemoteServer,
+                                onToggleServe = ojViewModel::toggleLocalServe,
+                                onSaveElevenLabsKey = ojViewModel::saveAndTestElevenLabsKey,
+                                onPreviewVoice = { v -> ojViewModel.elevenLabs.previewVoice(v) { ojViewModel.postBanner(it) } },
+                                onSelectVoice = ojViewModel::selectElevenLabsVoice,
+                                onGenerateProposal = ojViewModel::generateImprovementProposal,
+                                onAcceptProposal = ojViewModel::acceptLearningProposal,
+                                onDismissProposal = ojViewModel::dismissLearningProposal,
+                                onRollbackLearning = ojViewModel::rollbackLearningSnapshot,
+                                onSetTelemetryOptIn = ojViewModel::setTelemetryOptIn,
+                                onSetWakeWord = ojViewModel::setWakeWordEnabled,
+                                onSetLiveConv = ojViewModel::setLiveConversationEnabled,
+                                onSetPulsingSphere = ojViewModel::setUsePulsingSphere,
+                                onRunDoctor = { ojViewModel.runDoctor(memories.size) },
+                                onRunBench = ojViewModel::runBench,
+                                onExportBackup = { exportBackupLauncher.launch("raphael_backup.json") },
+                                onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/*")) },
+                                onWipeAll = ojViewModel::wipeAllOpenJarvisData,
+                                onOpenLegacySettings = { navigateTo(RaphaelDestination.Sistema) }
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+    }
+
+    if (showGuideDialog) {
+        AlertDialog(
+            onDismissRequest = { showGuideDialog = false },
+            title = { Text("Começar • RAPHAEL AI 4") },
+            text = {
+                Text(
+                    "1. Menu lateral: alterne entre Chat, Dashboard SYSTEM, 8 Agentes Stanford, Mecânico 3D, Memória, Skills, Fontes de Dados, Briefing, Terminal e WhatsApp Cloud.\n\n" +
+                        "2. Configurações (5 Partes): configure Intelligence, Engine (Gemini/Ollama/vLLM/SGLang/llama.cpp/OpenAI/Anthropic/OpenRouter/MiniMax), voz ElevenLabs grátis, MCP, Serve, Doctor e Bench.\n\n" +
+                        "3. Tudo fica salvo localmente primeiro — você pode exportar/restaurar backup sem expor suas chaves."
+                )
+            },
+            confirmButton = {
+                Button(onClick = { ojViewModel.markOnboardingCompleted(); showGuideDialog = false }) {
+                    Text("Entendi")
+                }
+            }
+        )
     }
 
     val viewerPayload = activeViewer

@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,8 +46,10 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.ImageSearch
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -97,7 +100,16 @@ import com.example.config.RaphaelSettings
 import com.example.core.PendingSensitiveAction
 import com.example.data.ChatMessageEntity
 import com.example.system.RaphaelToolbox
+import com.example.openjarvis.RoutingDecision
 import com.example.ui.components.HologramView
+import com.example.ui.components.PulsingSphereView
+import com.example.ui.components.SphereState
+import androidx.core.content.FileProvider
+import java.io.File
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.ui.theme.AbyssalVoid
 import com.example.ui.theme.DeepSpaceSurface
 import com.example.ui.theme.ElevatedHoloSurface
@@ -146,7 +158,15 @@ fun RaphaelHubScreen(
     localFileMatches: List<com.example.system.LocalMediaMatch> = emptyList(),
     onOpenInAppVideo: (String, String) -> Unit = { _, _ -> },
     onOpenInAppAudio: (String, String) -> Unit = { _, _ -> },
-    onAnalyzeVideo: (Uri, String) -> Unit = { _, _ -> }
+    onAnalyzeVideo: (Uri, String) -> Unit = { _, _ -> },
+    onOpenDrawer: () -> Unit = {},
+    usePulsingSphere: Boolean = true,
+    wakeWordEnabled: Boolean = true,
+    activeAgentLabel: String = "Orquestrador",
+    activeModelLabel: String = "gemini-2.5-flash",
+    batteryPercent: Int = 100,
+    isOnline: Boolean = true,
+    lastRoutingDecision: RoutingDecision? = null
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -177,6 +197,17 @@ fun RaphaelHubScreen(
     ) { uri ->
         if (uri != null) {
             onAnalyzeDocument(uri)
+        }
+    }
+
+    var cameraTempUri by remember { mutableStateOf<Uri?>(null) }
+    val cameraCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = cameraTempUri
+        if (success && uri != null) {
+            onAnalyzePhoto(uri, pendingPhotoQuestion.ifBlank { inputText.ifBlank { "Reconheça esta peça, carro ou objeto e explique com detalhes." } })
+            pendingPhotoQuestion = ""
         }
     }
 
@@ -218,21 +249,50 @@ fun RaphaelHubScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "RAPHAEL AI",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "1988004 • v4.0 • ${settings.userTitle}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                var liveClock by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())) }
+                LaunchedEffect(Unit) {
+                    while (true) {
+                        liveClock = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                        delay(15_000L)
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.testTag("open_jarvis_drawer_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = "Abrir menu lateral",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "RAPHAEL",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "$activeAgentLabel • ${if (isOnline) "Online" else "Offline"} • ${batteryPercent}% • $liveClock",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isOnline) HoloEmerald else HoloAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = activeModelLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -526,15 +586,32 @@ fun RaphaelHubScreen(
                     Box(
                         modifier = Modifier
                             .size(coreHeight)
+                            .clickable(onClick = onTapHologram)
                             .testTag("hologram_core"),
                         contentAlignment = Alignment.Center
                     ) {
-                        HologramView(
-                            phase = if (isBusy) HologramPhase.PROCESSING else voiceState.phase,
-                            audioLevel = voiceState.audioLevel,
-                            modifier = Modifier.fillMaxSize(),
-                            onTapCore = onTapHologram
-                        )
+                        if (usePulsingSphere) {
+                            val sphereState = when {
+                                isBusy -> SphereState.THINKING
+                                voiceState.phase == HologramPhase.LISTENING -> SphereState.LISTENING
+                                voiceState.phase == HologramPhase.SPEAKING -> SphereState.SPEAKING
+                                voiceState.phase == HologramPhase.PROCESSING -> SphereState.THINKING
+                                else -> SphereState.IDLE
+                            }
+                            PulsingSphereView(
+                                state = sphereState,
+                                audioLevel = voiceState.audioLevel,
+                                wakeWordActive = wakeWordEnabled,
+                                size = coreHeight
+                            )
+                        } else {
+                            HologramView(
+                                phase = if (isBusy) HologramPhase.PROCESSING else voiceState.phase,
+                                audioLevel = voiceState.audioLevel,
+                                modifier = Modifier.fillMaxSize(),
+                                onTapCore = onTapHologram
+                            )
+                        }
                     }
 
                     val phaseLabel = when {
@@ -712,6 +789,22 @@ fun RaphaelHubScreen(
                         }
                     }
 
+                    if (lastRoutingDecision != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ElevatedHoloSurface,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        ) {
+                            Text(
+                                text = "${lastRoutingDecision.routeLabel} • Dif.: ${String.format(Locale.ROOT, "%.2f", lastRoutingDecision.difficultyScore)} • ${lastRoutingDecision.selectedModel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (lastRoutingDecision.useLocal) HoloEmerald else MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     // Row 1: Full-width comfortable multi-line text composer + Send button
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -723,7 +816,7 @@ fun RaphaelHubScreen(
                             onValueChange = { inputText = it },
                             placeholder = {
                                 Text(
-                                    text = "Escreva a sua mensagem ou pedido ao Raphael...",
+                                    text = "Mensagem para o Raphael...",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -873,6 +966,26 @@ fun RaphaelHubScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            IconButton(
+                                onClick = {
+                                    runCatching {
+                                        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                                        val file = File(dir, "raphael_cam_${System.currentTimeMillis()}.jpg")
+                                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                        cameraTempUri = uri
+                                        pendingPhotoQuestion = inputText
+                                        cameraCaptureLauncher.launch(uri)
+                                    }
+                                },
+                                modifier = Modifier.testTag("camera_vision_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PhotoCamera,
+                                    contentDescription = "Abrir câmera para reconhecer peça ou objeto",
+                                    tint = HoloEmerald
+                                )
+                            }
+
                             IconButton(
                                 onClick = {
                                     pendingPhotoQuestion = inputText
