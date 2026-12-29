@@ -212,4 +212,22 @@ class ElevenLabsVoiceManager(private val context: Context) {
         runCatching { fallbackTts?.shutdown() }
         fallbackTts = null
     }
+
+    companion object {
+        const val API_KEYS_URL = "https://elevenlabs.io/app/settings/api-keys"
+        const val VOICE_LIBRARY_URL = "https://elevenlabs.io/app/voice-library"
+
+        /** Real ElevenLabs premade voices available on the free plan (multilingual v2 compatible). */
+        val freeTierVoices: List<ElevenLabsVoice> = listOf(
+            ElevenLabsVoice("21m00Tcm4TlvDq8ikWAM", "Rachel", "Grátis • Premade", "", "Suave e natural"),
+            ElevenLabsVoice("pNInz6obpgDQGcFmaJgB", "Adam", "Grátis • Premade", "", "Grave e confiante"),
+            ElevenLabsVoice("ErXwobaYiN019PkySvjV", "Antoni", "Grátis • Premade", "", "Jovem e claro"),
+            ElevenLabsVoice("EXAVITQu4vr4xnSDxMaL", "Bella", "Grátis • Premade", "", "Expressiva"),
+            ElevenLabsVoice("TxGEqnHWrfWFTfGW9XjX", "Josh", "Grátis • Premade", "", "Forte e direto"),
+            ElevenLabsVoice("AZnzlk1XvdvUeBnXmlld", "Domi", "Grátis • Premade", "", "Enérgica"),
+            ElevenLabsVoice("MF3mGyEYCl7XYWbV9V6O", "Elli", "Grátis • Premade", "", "Amigável"),
+            ElevenLabsVoice("VR6AewLTigWG4xSOukaG", "Arnold", "Grátis • Premade", "", "Épica e firme"),
+            ElevenLabsVoice("yoZ06aMxZJJ28mfd3POQ", "Sam", "Grátis • Premade", "", "Equilibrada")
+        )
+    }
 }

@@ -34,7 +34,7 @@ class OpenJarvisStore(context: Context) {
                 activeAgent = JarvisAgentType.fromId(o.optString("activeAgent")),
                 activeWorkMode = JarvisWorkMode.fromId(o.optString("activeWorkMode")),
                 activeEngine = JarvisEngineType.fromId(o.optString("activeEngine")),
-                activeModelId = o.optString("activeModelId", "gemini-2.5-flash"),
+                activeModelId = o.optString("activeModelId", "gemini-4-hydrogen"),
                 temperature = o.optDouble("temperature", 0.6).toFloat().coerceIn(0f, 1.5f),
                 fastMode = o.optBoolean("fastMode", false),
                 routingThreshold = o.optDouble("routingThreshold", 0.45).toFloat().coerceIn(0.1f, 0.9f),

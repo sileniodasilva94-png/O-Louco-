@@ -169,6 +169,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".openjarvis.RaphaelBackgroundTaskReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".system.RaphaelSmsSentReceiver"
             android:exported="false">
             <intent-filter>

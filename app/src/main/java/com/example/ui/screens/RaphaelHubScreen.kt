@@ -11,6 +11,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -70,6 +72,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,6 +91,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -115,8 +119,11 @@ import com.example.ui.theme.DeepSpaceSurface
 import com.example.ui.theme.ElevatedHoloSurface
 import com.example.ui.theme.HoloAmber
 import com.example.ui.theme.HoloCrimson
+import com.example.ui.theme.HoloCyan
 import com.example.ui.theme.HoloEmerald
 import com.example.ui.theme.HoloPanelBorder
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import com.example.voice.HologramPhase
 import com.example.voice.VoiceEngineState
 import com.example.voice.VoskManagerState
@@ -163,10 +170,14 @@ fun RaphaelHubScreen(
     usePulsingSphere: Boolean = true,
     wakeWordEnabled: Boolean = true,
     activeAgentLabel: String = "Orquestrador",
-    activeModelLabel: String = "gemini-2.5-flash",
+    activeModelLabel: String = "gemini-4-hydrogen",
     batteryPercent: Int = 100,
     isOnline: Boolean = true,
-    lastRoutingDecision: RoutingDecision? = null
+    lastRoutingDecision: RoutingDecision? = null,
+    researchResults: List<com.example.ai.ResearchSource> = emptyList(),
+    researchReferenceImages: List<String> = emptyList(),
+    onOpenInAppWeb: (String, String) -> Unit = { _, _ -> },
+    onClearVisualResearch: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var inputText by remember { mutableStateOf("") }
@@ -730,6 +741,138 @@ fun RaphaelHubScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            // Smart Visual Research Strip: shows related images, titles & clickable links right on the main screen
+            val validSources = remember(researchResults) {
+                researchResults.filter { it.url.startsWith("https://", ignoreCase = true) }.take(2)
+            }
+            val displayImages = remember(researchReferenceImages, validSources) {
+                val fromSources = validSources.mapNotNull { it.imageUrl?.takeIf { u -> u.startsWith("https://", ignoreCase = true) } }
+                (fromSources + researchReferenceImages.filter { it.startsWith("https://", ignoreCase = true) }).distinct()
+            }
+            if (validSources.isNotEmpty() || displayImages.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                        .testTag("smart_research_strip")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Imagens & Fontes Relacionadas",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = HoloCyan
+                        )
+                        TextButton(onClick = onClearVisualResearch) {
+                            Text("Fechar", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (validSources.isNotEmpty()) {
+                            validSources.forEachIndexed { idx, src ->
+                                val imgUrl = src.imageUrl?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                                    ?: displayImages.getOrNull(idx)
+                                    ?: displayImages.firstOrNull()
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = DeepSpaceSurface,
+                                    border = BorderStroke(1.dp, HoloCyan.copy(alpha = 0.45f)),
+                                    modifier = Modifier.width(236.dp)
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        if (!imgUrl.isNullOrBlank()) {
+                                            SubcomposeAsyncImage(
+                                                model = imgUrl,
+                                                contentDescription = src.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(92.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { onOpenInAppImage(imgUrl, src.title) }
+                                            )
+                                            Spacer(Modifier.height(6.dp))
+                                        }
+                                        Text(
+                                            text = src.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = src.snippet.ifBlank { "Toque para ver detalhes e abrir o link." },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedButton(
+                                                onClick = { onOpenInAppWeb(src.url, src.title) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text("Abrir link", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                            if (!imgUrl.isNullOrBlank()) {
+                                                OutlinedButton(
+                                                    onClick = { onDownloadImage(imgUrl, src.title) },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text("Salvar", style = MaterialTheme.typography.labelSmall)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            displayImages.take(3).forEachIndexed { idx, imgUrl ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = DeepSpaceSurface,
+                                    border = BorderStroke(1.dp, HoloCyan.copy(alpha = 0.4f)),
+                                    modifier = Modifier.width(168.dp)
+                                ) {
+                                    Column(modifier = Modifier.padding(6.dp)) {
+                                        SubcomposeAsyncImage(
+                                            model = imgUrl,
+                                            contentDescription = "Imagem relacionada ${idx + 1}",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(92.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { onOpenInAppImage(imgUrl, "Imagem ${idx + 1}") }
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        OutlinedButton(
+                                            onClick = { onDownloadImage(imgUrl, "Pesquisa_${idx + 1}") },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Salvar imagem", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

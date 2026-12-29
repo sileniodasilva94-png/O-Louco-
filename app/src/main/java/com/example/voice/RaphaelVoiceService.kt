@@ -488,8 +488,15 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        promoteToForeground("Microfone sempre ativo")
-        when (intent?.action) {
+        val action = intent?.action
+        val initialMicActive = action != ACTION_STOP_LISTENING && action != ACTION_PAUSE_FOR_DIALOG
+        val initialStatus = when (action) {
+            ACTION_STOP_LISTENING -> "Escuta pausada • toque Ouvir agora"
+            ACTION_PAUSE_FOR_DIALOG -> "A ouvir no diálogo de voz..."
+            else -> "Microfone sempre ativo"
+        }
+        promoteToForeground(initialStatus, initialMicActive)
+        when (action) {
             ACTION_START_CONTINUOUS -> {
                 userPausedListening = false
                 pausedForDialog = false
@@ -500,6 +507,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     val stale = lastMicActivityAtMs > 0L && (System.currentTimeMillis() - lastMicActivityAtMs) > 18_000L
                     startVoiceEngines(forceRestart = stale)
                 }
+                promoteToForeground("Microfone sempre ativo", isMicActive = true)
             }
             ACTION_LISTEN_ONCE -> {
                 userPausedListening = false
@@ -515,10 +523,12 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                     if (keepAlwaysOn) acquireLockscreenWakeLock()
                     startVoiceEngines(forceRestart = true)
                 }
+                promoteToForeground("Ouvindo seu comando...", isMicActive = true)
             }
             ACTION_PAUSE_FOR_DIALOG -> {
                 pausedForDialog = true
                 stopVoiceEngines("A ouvir no diálogo de voz...")
+                promoteToForeground("A ouvir no diálogo de voz...", isMicActive = false)
             }
             ACTION_STOP_LISTENING -> {
                 userPausedListening = true
@@ -527,6 +537,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 directPushToTalk = false
                 releaseLockscreenWakeLock()
                 stopVoiceEngines("Escuta pausada pelo utilizador.")
+                promoteToForeground("Escuta pausada • toque Ouvir agora", isMicActive = false)
             }
             ACTION_SPEAK -> {
                 pausedForDialog = false
@@ -1579,7 +1590,7 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
                 audioMonitorJob?.cancel()
                 audioMonitorJob = null
                 delay(150L)
-                startVoskOfflineEngine(forceRestart, voskModelId!!)
+                voskModelId?.let { startVoskOfflineEngine(forceRestart, it) }
             } else if (preferAudioRecord) {
                 voskJob?.cancel()
                 voskJob = null
@@ -2460,7 +2471,10 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun promoteToForeground(statusText: String) {
+    private fun promoteToForeground(
+        statusText: String,
+        isMicActive: Boolean = RaphaelVoiceBus.state.value.isMicrophoneActive
+    ) {
         val openIntent = Intent(this, MainActivity::class.java)
         val pi = PendingIntent.getActivity(
             this,
@@ -2468,32 +2482,30 @@ class RaphaelVoiceService : Service(), TextToSpeech.OnInitListener {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val toggleIntent = Intent(this, RaphaelVoiceService::class.java).apply {
+            action = if (isMicActive) ACTION_STOP_LISTENING else ACTION_START_CONTINUOUS
+        }
+        val togglePi = PendingIntent.getService(
+            this,
+            2,
+            toggleIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val toggleLabel = if (isMicActive) "Pausar mic" else "Ouvir agora"
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_VOICE_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("RAPHAEL AI 1988004")
+            .setContentTitle("RAPHAEL AI 4 • Sempre Atento")
             .setContentText(statusText)
             .setOngoing(true)
             .setContentIntent(pi)
+            .addAction(R.mipmap.ic_launcher, "Abrir", pi)
+            .addAction(R.mipmap.ic_launcher, toggleLabel, togglePi)
             .build()
 
         runCatching {
             val hasMic = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                if (hasMic) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    )
-                } else {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
-                    )
-                }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasMic) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasMic) {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,

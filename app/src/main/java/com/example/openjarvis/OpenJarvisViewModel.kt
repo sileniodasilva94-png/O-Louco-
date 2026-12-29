@@ -29,6 +29,7 @@ class OpenJarvisViewModel(application: Application) : AndroidViewModel(applicati
     private val store = OpenJarvisStore(appCtx)
     val elevenLabs = ElevenLabsVoiceManager(appCtx)
     val whatsapp = WhatsAppBusinessManager(appCtx)
+    val cloudBrain = OpenJarvisCloudBrain(appCtx)
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
@@ -70,7 +71,7 @@ class OpenJarvisViewModel(application: Application) : AndroidViewModel(applicati
     private val _threads = MutableStateFlow(store.loadThreads())
     val threads: StateFlow<List<ConversationThread>> = _threads.asStateFlow()
 
-    private val _voices = MutableStateFlow<List<ElevenLabsVoice>>(emptyList())
+    private val _voices = MutableStateFlow<List<ElevenLabsVoice>>(ElevenLabsVoiceManager.freeTierVoices)
     val voices: StateFlow<List<ElevenLabsVoice>> = _voices.asStateFlow()
 
     private val _waTemplates = MutableStateFlow<List<WhatsAppTemplateItem>>(emptyList())
@@ -242,13 +243,16 @@ class OpenJarvisViewModel(application: Application) : AndroidViewModel(applicati
         if (engine.secretKeyName.isNotBlank() && apiKey.isNotBlank()) {
             RaphaelSecretVault.putSecret(appCtx, engine.secretKeyName, apiKey)
         }
+        val cleanModel = model.trim().ifBlank { engine.defaultModel }
         updateConfig {
             it.copy(
+                activeEngine = engine,
+                activeModelId = cleanModel,
                 engineUrls = it.engineUrls + (engine.id to cleanUrl.ifBlank { engine.defaultUrl }),
-                engineModels = it.engineModels + (engine.id to model.trim().ifBlank { engine.defaultModel })
+                engineModels = it.engineModels + (engine.id to cleanModel)
             )
         }
-        postBanner("Configuração de ${engine.label} salva com segurança.")
+        postBanner("${engine.label} ($cleanModel) salvo e definido como motor ativo.")
     }
 
     fun testRemoteServer(urlRaw: String, token: String = "", isMcp: Boolean = false) {
@@ -529,9 +533,9 @@ class OpenJarvisViewModel(application: Application) : AndroidViewModel(applicati
         val clean = apiKey.trim()
         RaphaelSecretVault.putSecret(appCtx, RaphaelSecretVault.ELEVENLABS_API_KEY, clean)
         if (clean.isEmpty()) {
-            _voices.value = emptyList()
+            _voices.value = ElevenLabsVoiceManager.freeTierVoices
             updateConfig { it.copy(elevenLabsConnected = false, elevenLabsVoiceId = "", elevenLabsVoiceName = "") }
-            postBanner("Chave ElevenLabs removida. Usando voz normal do celular.")
+            postBanner("Chave ElevenLabs removida. Mostrando vozes grátis e usando voz normal do celular.")
             return
         }
         viewModelScope.launch {
@@ -635,6 +639,63 @@ class OpenJarvisViewModel(application: Application) : AndroidViewModel(applicati
                 postBanner(err.message ?: "Erro ao enviar template.")
             }
         }
+    }
+
+    fun sendWhatsAppImage(toRaw: String, imageUrl: String, caption: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = whatsapp.sendImageMessage(toRaw, imageUrl, caption)
+            _isBusy.value = false
+            res.onSuccess { msg ->
+                appendAudit("WHATSAPP", "ENVIADA", toRaw, "Imagem HTTPS")
+                addTask("WhatsApp Imagem para $toRaw", "WHATSAPP", imageUrl, "FEITO", msg)
+                postBanner(msg)
+            }.onFailure { err ->
+                appendAudit("WHATSAPP", "ERRO", toRaw, err.message ?: "Erro imagem")
+                postBanner(err.message ?: "Erro ao enviar imagem.")
+            }
+        }
+    }
+
+    fun sendWhatsAppDocument(toRaw: String, docUrl: String, filename: String, caption: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = whatsapp.sendDocumentMessage(toRaw, docUrl, filename, caption)
+            _isBusy.value = false
+            res.onSuccess { msg ->
+                appendAudit("WHATSAPP", "ENVIADA", toRaw, "Documento: $filename")
+                addTask("WhatsApp Doc para $toRaw", "WHATSAPP", docUrl, "FEITO", msg)
+                postBanner(msg)
+            }.onFailure { err ->
+                appendAudit("WHATSAPP", "ERRO", toRaw, err.message ?: "Erro documento")
+                postBanner(err.message ?: "Erro ao enviar documento.")
+            }
+        }
+    }
+
+    fun sendWhatsAppInteractive(toRaw: String, bodyText: String, buttonLabels: List<String>) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = whatsapp.sendInteractiveButtons(toRaw, bodyText, buttonLabels)
+            _isBusy.value = false
+            res.onSuccess { msg ->
+                appendAudit("WHATSAPP", "ENVIADA", toRaw, "Interativa (${buttonLabels.size} botões)")
+                addTask("WhatsApp Botões para $toRaw", "WHATSAPP", bodyText, "FEITO", msg)
+                postBanner(msg)
+            }.onFailure { err ->
+                appendAudit("WHATSAPP", "ERRO", toRaw, err.message ?: "Erro interativa")
+                postBanner(err.message ?: "Erro ao enviar botões.")
+            }
+        }
+    }
+
+    fun openDirectWhatsApp(toRaw: String, message: String) {
+        whatsapp.openDirectWhatsAppChat(toRaw, message)
+            .onSuccess { msg ->
+                appendAudit("WHATSAPP", "ENVIADA", toRaw.ifBlank { "App direto" }, message.take(60))
+                postBanner(msg)
+            }
+            .onFailure { postBanner("Não foi possível abrir o WhatsApp neste aparelho.") }
     }
 
     fun simulateIncomingWhatsAppCommand(senderPhone: String, commandText: String) {
@@ -830,6 +891,138 @@ class OpenJarvisViewModel(application: Application) : AndroidViewModel(applicati
         _voices.value = emptyList()
         _waTemplates.value = emptyList()
         postBanner("Dados locais e chaves do cofre apagados.")
+    }
+
+    // --- Unified OpenJarvis Cloud Brain, Universal Downloads & Background Tasks ---
+    fun enqueueUniversalDownload(rawUrl: String, preferredName: String = ""): DownloadEnqueueResult {
+        val result = RaphaelUniversalDownloader.enqueueDownload(appCtx, rawUrl, preferredName)
+        addTask(
+            title = if (result.success) "Download: ${result.fileName}" else "Download recusado",
+            channel = "DOWNLOAD",
+            command = rawUrl.trim().take(180),
+            status = if (result.success) "FEITO" else "ERRO",
+            result = result.message,
+            schedule = result.destinationLabel.ifBlank { "Downloads" }
+        )
+        appendAudit(
+            channel = "DOWNLOAD",
+            direction = if (result.success) "ENVIADA" else "ERRO",
+            target = result.destinationLabel.ifBlank { "HTTPS" },
+            summary = result.fileName.ifBlank { rawUrl.take(60) }
+        )
+        postBanner(result.message)
+        return result
+    }
+
+    fun scheduleBackgroundTask(
+        title: String,
+        command: String,
+        taskType: String = "AI",
+        delayMinutes: Int = 1
+    ) {
+        val cleanCmd = command.trim()
+        if (cleanCmd.isBlank()) {
+            postBanner("Escreva o comando da tarefa em segundo plano.")
+            return
+        }
+        val cleanTitle = title.trim().ifBlank { cleanCmd.take(40) }
+        val safeDelay = delayMinutes.coerceIn(1, 1440)
+        val item = addTask(
+            title = cleanTitle,
+            channel = "SEGUNDO_PLANO",
+            command = cleanCmd,
+            status = "AGENDADA",
+            result = "Aguardando execução em $safeDelay min (mesmo fora do app)",
+            schedule = "Em $safeDelay min"
+        )
+        RaphaelBackgroundScheduler.scheduleTask(
+            context = appCtx,
+            taskId = item.id,
+            title = cleanTitle,
+            command = cleanCmd,
+            taskType = taskType,
+            delayMinutes = safeDelay
+        ).onSuccess { msg ->
+            appendAudit("SEGUNDO_PLANO", "AGENDADA", "${safeDelay}m", cleanTitle)
+            postBanner(msg)
+        }.onFailure { err ->
+            updateTaskStatus(item.id, "ERRO", err.message ?: "Falha ao agendar")
+            postBanner(err.message ?: "Não foi possível agendar a tarefa.")
+        }
+    }
+
+    fun askWithOpenJarvis(
+        prompt: String,
+        memoriesSummary: List<String>,
+        recentHistory: List<Pair<String, String>>,
+        onUserMessage: (String) -> Unit,
+        onReply: (replyText: String, agentTag: String, engineTag: String) -> Unit
+    ) {
+        val clean = prompt.trim()
+        if (clean.isBlank()) return
+        onUserMessage(clean)
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val cfg = _config.value
+                val enabledSkills = _skills.value.filter { it.enabled }
+                val activeProj = getActiveProject()
+                val plan = OpenJarvisActionPlanner.plan(
+                    prompt = clean,
+                    config = cfg,
+                    enabledSkills = enabledSkills,
+                    memoriesSummary = memoriesSummary,
+                    activeProject = activeProj
+                )
+                _reactSteps.value = plan.steps
+                updateConfig {
+                    it.copy(
+                        lastRoutingDecision = RoutingDecision(
+                            difficultyScore = plan.difficultyScore,
+                            useLocal = plan.useLocal,
+                            routeLabel = if (plan.useLocal) "LOCAL" else "NUVEM",
+                            selectedModel = plan.selectedModel,
+                            estimatedCostBrl = plan.estimatedCostBrl,
+                            reason = "Plano ${plan.intent} • Agente ${plan.optimalAgent.shortTitle}"
+                        )
+                    )
+                }
+
+                if (plan.intent == "DOWNLOAD" && plan.extractedUrl != null) {
+                    val dlRes = enqueueUniversalDownload(plan.extractedUrl)
+                    recordRequestTelemetry(clean, dlRes.message, 40L, isLocalOverride = true)
+                    recordLearning("DOWNLOAD", "Download solicitado: ${dlRes.fileName.ifBlank { plan.extractedUrl.take(40) }}")
+                    onReply(dlRes.message, "DOWNLOAD", "ANDROID MANAGER")
+                    return@launch
+                }
+
+                val reply = cloudBrain.ask(
+                    prompt = clean,
+                    plan = plan,
+                    config = cfg,
+                    recentHistory = recentHistory
+                )
+                recordRequestTelemetry(
+                    prompt = clean,
+                    responseText = reply.text,
+                    latencyMs = reply.latencyMs,
+                    isLocalOverride = reply.isLocal
+                )
+                recordLearning(
+                    kind = plan.intent,
+                    summary = "${plan.optimalAgent.shortTitle} respondeu em ${reply.latencyMs}ms via ${reply.engineUsed}",
+                    detail = clean.take(60)
+                )
+                onReply(
+                    reply.text,
+                    plan.optimalAgent.shortTitle,
+                    "${reply.engineUsed} • ${reply.modelUsed}"
+                )
+            } finally {
+                _isBusy.value = false
+            }
+        }
     }
 
     override fun onCleared() {

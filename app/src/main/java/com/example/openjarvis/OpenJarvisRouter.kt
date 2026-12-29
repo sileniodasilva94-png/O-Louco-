@@ -122,13 +122,18 @@ object OpenJarvisRouter {
     }
 
     fun isValidServerUrl(raw: String, allowLoopbackHttp: Boolean = true): Boolean {
-        val url = raw.trim().lowercase(Locale.ROOT)
+        val url = raw.trim()
         if (url.isBlank()) return false
-        if (url.startsWith("https://")) return url.length > 10
-        if (allowLoopbackHttp && (url.startsWith("http://127.0.0.1") || url.startsWith("http://localhost"))) {
-            return true
-        }
-        return false
+        return runCatching {
+            val uri = java.net.URI(url)
+            val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+            val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+            when (scheme) {
+                "https" -> host.isNotBlank()
+                "http" -> allowLoopbackHttp && (host == "127.0.0.1" || host == "localhost")
+                else -> false
+            }
+        }.getOrDefault(false)
     }
 
     suspend fun runDoctor(context: Context, config: OpenJarvisConfigState, memoryCount: Int, projectCount: Int): List<DiagnosticItem> =

@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.example.openjarvis.BenchmarkItem
 import com.example.openjarvis.DiagnosticItem
 import com.example.openjarvis.ElevenLabsVoice
+import com.example.openjarvis.ElevenLabsVoiceManager
 import com.example.openjarvis.JarvisEngineType
 import com.example.openjarvis.JarvisModelSpec
 import com.example.openjarvis.LearningEvent
@@ -119,9 +121,13 @@ fun OpenJarvisSettingsScreen(
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onWipeAll: () -> Unit,
-    onOpenLegacySettings: () -> Unit
+    onOpenLegacySettings: () -> Unit,
+    onEnqueueDownload: (String) -> Unit = {},
+    onScheduleBgTask: (title: String, cmd: String, delayMin: Int) -> Unit = { _, _, _ -> },
+    onOpenBatterySettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val ramGb = remember { OpenJarvisRouter.availableRamGb(context) }
 
     var elevenKey by remember { mutableStateOf(RaphaelSecretVault.getSecret(context, RaphaelSecretVault.ELEVENLABS_API_KEY)) }
@@ -137,6 +143,9 @@ fun OpenJarvisSettingsScreen(
     var mcpToken by remember { mutableStateOf(RaphaelSecretVault.getSecret(context, RaphaelSecretVault.MCP_SERVER_TOKEN)) }
     var remoteJarvisUrl by remember(config.remoteJarvisUrl) { mutableStateOf(config.remoteJarvisUrl) }
     var servePortText by remember(config.servePort) { mutableStateOf(config.servePort.toString()) }
+    var downloadUrlInput by remember { mutableStateOf("") }
+    var bgTaskInput by remember { mutableStateOf("") }
+    var bgDelayMin by remember { mutableStateOf(1) }
     var confirmWipe by remember { mutableStateOf(false) }
 
     Column(
@@ -244,16 +253,35 @@ fun OpenJarvisSettingsScreen(
                 Surface(shape = RoundedCornerShape(18.dp), color = DeepSpaceSurface, modifier = Modifier.fillMaxWidth().border(1.dp, HoloPanelBorder, RoundedCornerShape(18.dp))) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(selectedEngine.label, color = HoloCyan, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(6.dp))
-                        OutlinedTextField(value = engineUrl, onValueChange = { engineUrl = it }, label = { Text("Endereço do servidor") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Text(
+                            selectedEngine.keyHelpLabel.ifBlank { "Configure o endereço e o modelo." },
+                            color = if (selectedEngine.requiresApiKey) HoloAmber else HoloEmerald,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (selectedEngine.officialKeyUrl.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = { runCatching { uriHandler.openUri(selectedEngine.officialKeyUrl) } },
+                                modifier = Modifier.fillMaxWidth().testTag("btn_engine_official_link")
+                            ) {
+                                Text(
+                                    if (selectedEngine.requiresApiKey) "Abrir link oficial para obter chave API"
+                                    else "Abrir link oficial do servidor gratuito"
+                                )
+                            }
+                        }
+                        if (selectedEngine != JarvisEngineType.GEMINI_CLOUD) {
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedTextField(value = engineUrl, onValueChange = { engineUrl = it }, label = { Text("Endereço do servidor") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        }
                         Spacer(Modifier.height(6.dp))
                         OutlinedTextField(value = engineModel, onValueChange = { engineModel = it }, label = { Text("Nome do modelo") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        if (selectedEngine.secretKeyName.isNotBlank()) {
+                        if (selectedEngine.requiresApiKey) {
                             Spacer(Modifier.height(6.dp))
                             OutlinedTextField(
                                 value = engineKey,
                                 onValueChange = { engineKey = it },
-                                label = { Text("Chave API (cofre seguro)") },
+                                label = { Text("Chave API (obrigatória — cofre seguro)") },
                                 visualTransformation = if (showEngineKey) VisualTransformation.None else PasswordVisualTransformation(),
                                 trailingIcon = {
                                     IconButton(onClick = { showEngineKey = !showEngineKey }) {
@@ -269,7 +297,7 @@ fun OpenJarvisSettingsScreen(
                             onClick = { onSaveEngineConfig(selectedEngine, engineUrl, engineModel, engineKey) },
                             colors = ButtonDefaults.buttonColors(containerColor = HoloCyan, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Salvar ${selectedEngine.label}", fontWeight = FontWeight.Bold) }
+                        ) { Text("Salvar e ativar ${selectedEngine.label}", fontWeight = FontWeight.Bold) }
                     }
                 }
 
@@ -280,15 +308,26 @@ fun OpenJarvisSettingsScreen(
                         Text("Voz ElevenLabs (Versão Grátis)", color = HoloAmber, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                         Text(
                             if (config.elevenLabsVoiceName.isNotBlank()) "Voz oficial: ${config.elevenLabsVoiceName}"
-                            else "Sem chave/crédito, usa automaticamente a voz normal do Android.",
+                            else "Escolha uma voz grátis abaixo. Sem chave ou créditos, usa automaticamente a voz normal do Android.",
                             color = TextSecondary,
                             style = MaterialTheme.typography.bodySmall
                         )
                         Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { runCatching { uriHandler.openUri(ElevenLabsVoiceManager.API_KEYS_URL) } },
+                                modifier = Modifier.weight(1f).testTag("btn_elevenlabs_key_link")
+                            ) { Text("Obter chave") }
+                            OutlinedButton(
+                                onClick = { runCatching { uriHandler.openUri(ElevenLabsVoiceManager.VOICE_LIBRARY_URL) } },
+                                modifier = Modifier.weight(1f).testTag("btn_elevenlabs_voices_link")
+                            ) { Text("Vozes grátis") }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         OutlinedTextField(
                             value = elevenKey,
                             onValueChange = { elevenKey = it },
-                            label = { Text("Chave API ElevenLabs") },
+                            label = { Text("Chave API ElevenLabs (opcional para voz realista)") },
                             visualTransformation = if (showElevenKey) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 IconButton(onClick = { showElevenKey = !showElevenKey }) {
@@ -303,9 +342,11 @@ fun OpenJarvisSettingsScreen(
                             onClick = { onSaveElevenLabsKey(elevenKey) },
                             colors = ButtonDefaults.buttonColors(containerColor = HoloAmber, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth()
-                        ) { Text("Salvar e Testar Chave / Carregar Vozes", fontWeight = FontWeight.Bold) }
+                        ) { Text("Salvar e Testar Chave / Atualizar Vozes", fontWeight = FontWeight.Bold) }
                         if (voices.isNotEmpty()) {
                             Spacer(Modifier.height(8.dp))
+                            Text("Vozes disponíveis (${voices.size})", color = HoloEmerald, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.height(4.dp))
                             voices.forEach { v ->
                                 val isOfficial = config.elevenLabsVoiceId == v.voiceId
                                 Surface(
@@ -416,6 +457,102 @@ fun OpenJarvisSettingsScreen(
                     Surface(shape = RoundedCornerShape(12.dp), color = DeepSpaceSurface, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                         Text("[${e.kind}] ${e.summary}", color = TextSecondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(10.dp))
                     }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // Downloads Universais, Tarefas em Segundo Plano & Escuta Sempre Ativa
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = DeepSpaceSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, HoloPanelBorder, RoundedCornerShape(18.dp))
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    "Downloads, Segundo Plano & Escuta Ativa",
+                    color = HoloEmerald,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    "Baixe vídeos, fotos, músicas, PDFs ou qualquer ficheiro HTTPS direto para o aparelho, agende tarefas fora do app e mantenha o microfone ativo sem cortes.",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Spacer(Modifier.height(10.dp))
+                Text("Download Universal (HTTPS)", color = TextPrimary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                OutlinedTextField(
+                    value = downloadUrlInput,
+                    onValueChange = { downloadUrlInput = it },
+                    placeholder = { Text("https://exemplo.com/video.mp4") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("input_universal_download")
+                )
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = {
+                        onEnqueueDownload(downloadUrlInput)
+                        if (downloadUrlInput.trim().startsWith("https://", ignoreCase = true)) {
+                            downloadUrlInput = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = HoloCyan, contentColor = Color.Black),
+                    modifier = Modifier.fillMaxWidth().testTag("btn_universal_download")
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Baixar Agora")
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text("Tarefa em Segundo Plano (fora do app)", color = TextPrimary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                OutlinedTextField(
+                    value = bgTaskInput,
+                    onValueChange = { bgTaskInput = it },
+                    placeholder = { Text("Ex: Faz um resumo das novidades de tecnologia") },
+                    singleLine = false,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).testTag("input_bg_task")
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                ) {
+                    listOf(1, 5, 15, 30).forEach { min ->
+                        FilterChip(
+                            selected = bgDelayMin == min,
+                            onClick = { bgDelayMin = min },
+                            label = { Text("${min}m") },
+                            modifier = Modifier.testTag("chip_bg_delay_${min}m")
+                        )
+                    }
+                }
+                Button(
+                    onClick = {
+                        val cmd = bgTaskInput.trim()
+                        if (cmd.isNotBlank()) {
+                            onScheduleBgTask(cmd.take(36), cmd, bgDelayMin)
+                            bgTaskInput = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = HoloViolet, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().testTag("btn_schedule_bg_task")
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Agendar Tarefa (${bgDelayMin} min)")
+                }
+
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onOpenBatterySettings,
+                    modifier = Modifier.fillMaxWidth().testTag("btn_battery_always_on")
+                ) {
+                    Text("Permitir Escuta Sempre Ativa (Sem restrição de bateria)")
                 }
             }
         }

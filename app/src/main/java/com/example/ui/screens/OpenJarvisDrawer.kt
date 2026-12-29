@@ -145,6 +145,8 @@ fun OpenJarvisDrawerContent(
             DrawerEntry("Terminal / CLI", "oj_terminal", Icons.Default.Terminal, currentRoute, onNavigate)
             DrawerEntry("WhatsApp & Canais", "oj_channels", Icons.Default.Hub, currentRoute, onNavigate)
             DrawerEntry("Mídia & Pesquisa", "studio", Icons.Default.AutoAwesome, currentRoute, onNavigate)
+            DrawerEntry("Agenda / Hoje", "hoje", Icons.Default.WbSunny, currentRoute, onNavigate)
+            DrawerEntry("Sistema & Permissões", "sistema", Icons.Default.Settings, currentRoute, onNavigate)
             DrawerEntry("Configurações (5 Partes)", "oj_settings", Icons.Default.Settings, currentRoute, onNavigate)
 
             Spacer(Modifier.height(6.dp))

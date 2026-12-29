@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -85,9 +86,14 @@ fun WhatsAppChannelsScreen(
     onCancelTask: (String) -> Unit,
     onSaveTestTelegram: (token: String, chatId: String) -> Unit,
     onSendTelegram: (String) -> Unit,
-    onSaveTestDiscord: (webhookUrl: String) -> Unit
+    onSaveTestDiscord: (webhookUrl: String) -> Unit,
+    onSendWaImage: (to: String, imageUrl: String, caption: String) -> Unit = { _, _, _ -> },
+    onSendWaDocument: (to: String, docUrl: String, filename: String, caption: String) -> Unit = { _, _, _, _ -> },
+    onSendWaInteractive: (to: String, body: String, buttons: List<String>) -> Unit = { _, _, _ -> },
+    onOpenDirectWa: (to: String, msg: String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     var tab by remember { mutableIntStateOf(0) } // 0=WhatsApp, 1=Fila & Log, 2=Telegram/Discord
 
     var token by remember { mutableStateOf(RaphaelSecretVault.getSecret(context, RaphaelSecretVault.WA_ACCESS_TOKEN)) }
@@ -104,6 +110,11 @@ fun WhatsAppChannelsScreen(
     var selectedTemplate by remember { mutableStateOf<WhatsAppTemplateItem?>(null) }
     var templateParamText by remember { mutableStateOf("") }
     var showConfirmSend by remember { mutableStateOf(false) }
+
+    var mediaUrl by remember { mutableStateOf("") }
+    var mediaCaption by remember { mutableStateOf("") }
+    var docName by remember { mutableStateOf("documento.pdf") }
+    var interactiveBtnsText by remember { mutableStateOf("Sim, Não, Mais tarde") }
 
     var simSender by remember { mutableStateOf("") }
     var simCmd by remember { mutableStateOf("resumo do dia") }
@@ -155,10 +166,21 @@ fun WhatsAppChannelsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Nota: tarefas contínuas e webhook com o app fechado exigem manter seu servidor (Serve/HTTPS) ligado.",
+                            "Modo profissional oficial: texto, templates, imagens, documentos e botões interativos. Por segurança e regras da Meta/Android, comandos remotos aceitam apenas números autorizados.",
                             color = TextSecondary,
                             style = MaterialTheme.typography.labelSmall
                         )
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = { runCatching { uriHandler.openUri("https://developers.facebook.com/apps/") } },
+                                modifier = Modifier.weight(1f).testTag("btn_meta_dev_link")
+                            ) { Text("Painel Meta") }
+                            OutlinedButton(
+                                onClick = { runCatching { uriHandler.openUri("https://business.whatsapp.com/products/business-platform") } },
+                                modifier = Modifier.weight(1f).testTag("btn_wa_cloud_info")
+                            ) { Text("API Oficial") }
+                        }
                     }
                 }
 
@@ -222,6 +244,19 @@ fun WhatsAppChannelsScreen(
                             label = { Text("Números autorizados (ex: 5511999999999, ...)") },
                             modifier = Modifier.fillMaxWidth()
                         )
+                        if (toPhone.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    val clean = toPhone.replace(Regex("[^0-9]"), "")
+                                    if (clean.isNotBlank() && !authNumbers.contains(clean)) {
+                                        authNumbers = if (authNumbers.isBlank()) clean else "$authNumbers, $clean"
+                                        onSaveWaCreds(token, phoneId, wabaId, verifyToken, webhookUrl, authNumbers, requireConfirm)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("+ Autorizar número '$toPhone' com 1 toque") }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
                             Text("Confirmar antes de enviar mensagem importante", color = TextPrimary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                             Switch(checked = requireConfirm, onCheckedChange = { requireConfirm = it })
@@ -256,6 +291,13 @@ fun WhatsAppChannelsScreen(
                                 Text("Listar templates")
                             }
                         }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { onOpenDirectWa(toPhone, freeMsg) },
+                            modifier = Modifier.fillMaxWidth().testTag("btn_open_direct_wa")
+                        ) {
+                            Text("Abrir direto no app WhatsApp (funciona sem API)")
+                        }
                         if (templates.isNotEmpty()) {
                             Spacer(Modifier.height(8.dp))
                             templates.forEach { tpl ->
@@ -288,6 +330,50 @@ fun WhatsAppChannelsScreen(
                                 ) { Text("Enviar Template '${sel.name}'") }
                             }
                         }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Advanced Official Cloud API: Media & Interactive Quick-Reply Buttons
+                Surface(shape = RoundedCornerShape(18.dp), color = DeepSpaceSurface, modifier = Modifier.fillMaxWidth().border(1.dp, HoloPanelBorder, RoundedCornerShape(18.dp))) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text("Recursos Avançados (Imagem, Documento & Botões)", color = HoloEmerald, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(value = mediaUrl, onValueChange = { mediaUrl = it }, label = { Text("Link HTTPS da imagem ou PDF") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(value = docName, onValueChange = { docName = it }, label = { Text("Nome do arquivo (para documento)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(value = mediaCaption, onValueChange = { mediaCaption = it }, label = { Text("Legenda (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = { onSendWaImage(toPhone, mediaUrl, mediaCaption) },
+                                colors = ButtonDefaults.buttonColors(containerColor = HoloCyan, contentColor = Color.Black),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Enviar Imagem") }
+                            OutlinedButton(
+                                onClick = { onSendWaDocument(toPhone, mediaUrl, docName, mediaCaption) },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Enviar PDF") }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = interactiveBtnsText,
+                            onValueChange = { interactiveBtnsText = it },
+                            label = { Text("Botões rápidos separados por vírgula (até 3)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Button(
+                            onClick = {
+                                val labels = interactiveBtnsText.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                                onSendWaInteractive(toPhone, freeMsg.ifBlank { "Escolha uma opção:" }, labels)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = HoloEmerald, contentColor = Color.Black),
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Enviar Mensagem com Botões Interativos", fontWeight = FontWeight.Bold) }
                     }
                 }
 

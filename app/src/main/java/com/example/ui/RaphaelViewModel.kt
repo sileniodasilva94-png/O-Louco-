@@ -224,7 +224,12 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
 
         viewModelScope.launch {
             RaphaelVoiceBus.recognizedCommands.collect { event ->
-                sendCommand(event.text, speakResult = true, isFromVoice = true)
+                val ext = onExternalAiCommand
+                if (ext != null && !isLocalDeviceCommand(event.text)) {
+                    ext(event.text, true)
+                } else {
+                    sendCommand(event.text, speakResult = true, isFromVoice = true)
+                }
             }
         }
 
@@ -325,7 +330,12 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                         spoken
                     }
                     dispatchedCommand = true
-                    sendCommand(cleaned, speakResult = true, isFromVoice = true, ignoreBusyGuard = true)
+                    val ext = onExternalAiCommand
+                    if (ext != null && !isLocalDeviceCommand(cleaned)) {
+                        ext(cleaned, true)
+                    } else {
+                        sendCommand(cleaned, speakResult = true, isFromVoice = true, ignoreBusyGuard = true)
+                    }
                 } else {
                     RaphaelVoiceBus.update {
                         it.copy(statusExplanation = "Ouvi \"$spoken\" (diga \"Rapha\" ou \"Raphael\" ou desative palavra-chave).")
@@ -684,6 +694,38 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                 _isBusy.value = false
             }
         }
+    }
+
+    /** Fast non-blocking fetch of 2 visual research cards + reference images for the main smart chat screen. */
+    fun fetchVisualResearchForChat(query: String) {
+        val clean = query.trim()
+        if (clean.length < 4 || clean.startsWith("https://", ignoreCase = true)) return
+        val lower = clean.lowercase()
+        if (listOf("oi", "ola", "olá", "bom dia", "boa tarde", "boa noite", "obrigado", "valeu", "tudo bem").contains(lower)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val current = config.currentSettings()
+                val searchKey = current.webSearchApiKey.ifBlank {
+                    current.tavilySearchApiKey.ifBlank { current.braveSearchApiKey }
+                }
+                val sources = orchestrator.performWebResearch(clean, searchKey)
+                val imgs = WebContentExtractor.fetchReferenceImages(clean, limit = 4)
+                val validSources = sources.filter { it.url.startsWith("https://", ignoreCase = true) }.take(2)
+                if (validSources.isNotEmpty()) {
+                    _researchResults.value = validSources
+                }
+                if (imgs.isNotEmpty()) {
+                    _researchReferenceImages.value = imgs
+                    _researchReferenceImage.value = imgs.firstOrNull()
+                }
+            }
+        }
+    }
+
+    fun clearVisualResearch() {
+        _researchResults.value = emptyList()
+        _researchReferenceImages.value = emptyList()
+        _researchReferenceImage.value = null
     }
 
     fun runWorldNews(topic: String = "") {
@@ -1117,6 +1159,12 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
                     autoSpeakResponses = autoSpeak
                 )
             }
+        }
+    }
+
+    fun updateWakeWordEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            config.updateSettings { it.copy(wakeWordEnabled = enabled) }
         }
     }
 
@@ -1591,5 +1639,45 @@ class RaphaelViewModel(application: Application) : AndroidViewModel(application)
             CreatorSecurityManager.setLocalCopyBlocked(config, blocked)
             _statusToast.value = if (blocked) "Esta cópia foi bloqueada." else "Cópia desbloqueada pelo Criador."
         }
+    }
+
+    /** Optional hook registered by the UI shell to route non-local voice commands to OpenJarvisCloudBrain. */
+    var onExternalAiCommand: ((text: String, speakResult: Boolean) -> Unit)? = null
+
+    fun setBusy(busy: Boolean) {
+        _isBusy.value = busy
+        RaphaelVoiceBus.setProcessing(busy)
+    }
+
+    fun appendChatMessage(
+        role: String,
+        content: String,
+        agentTag: String,
+        providerTag: String
+    ) {
+        viewModelScope.launch {
+            memoryRepository.addChatMessage(
+                role = role,
+                content = content,
+                agentTag = agentTag,
+                providerTag = providerTag
+            )
+        }
+    }
+
+    fun isLocalDeviceCommand(text: String): Boolean {
+        val lower = text.trim().lowercase()
+        if (com.example.openjarvis.OpenJarvisActionPlanner.isDownloadRequest(text)) return false
+        return listOf(
+            "lanterna", "flash", "volume", "mudo", "silencio", "silêncio",
+            "abrir ", "abre o ", "abre a ", "abre o primeiro", "toca o primeiro",
+            "abre o segundo", "toca o segundo", "abre o terceiro", "toca o terceiro",
+            "cria beat", "criar beat", "gera beat", "gerar beat",
+            "cria uma batida", "cria uma musica", "cria uma música",
+            "cria um video", "cria um vídeo", "gera um video", "gera um vídeo",
+            "procura meu", "procura minha", "encontra meu", "encontra minha",
+            "alarme", "despertador", "agenda", "compromisso", "lembra me", "lembra-me",
+            "whatsapp", "sms", "liga para", "ligar para", "bluetooth", "wifi", "wi-fi"
+        ).any { lower.contains(it) }
     }
 }

@@ -139,17 +139,65 @@ enum class JarvisEngineType(
     val isLocal: Boolean,
     val defaultUrl: String,
     val defaultModel: String,
-    val secretKeyName: String
+    val secretKeyName: String,
+    val requiresApiKey: Boolean = false,
+    val officialKeyUrl: String = "",
+    val keyHelpLabel: String = ""
 ) {
-    GEMINI_CLOUD("gemini", "Gemini (Nuvem)", false, "https://generativelanguage.googleapis.com", "gemini-2.5-flash", ""),
-    OLLAMA("ollama", "Ollama (Local)", true, "http://127.0.0.1:11434", "qwen2.5:3b", "engine_ollama_key"),
-    VLLM("vllm", "vLLM (OpenAI)", true, "http://127.0.0.1:8000/v1", "Qwen/Qwen2.5-7B-Instruct", "engine_vllm_key"),
-    SGLANG("sglang", "SGLang", true, "http://127.0.0.1:30000/v1", "meta-llama/Llama-3.2-3B-Instruct", "engine_sglang_key"),
-    LLAMACPP("llamacpp", "llama.cpp", true, "http://127.0.0.1:8080/v1", "local-gguf", "engine_llamacpp_key"),
-    OPENAI("openai", "OpenAI", false, "https://api.openai.com/v1", "gpt-4o-mini", "engine_openai_key"),
-    ANTHROPIC("anthropic", "Anthropic", false, "https://api.anthropic.com/v1", "claude-3-5-haiku-latest", "engine_anthropic_key"),
-    OPENROUTER("openrouter", "OpenRouter", false, "https://openrouter.ai/api/v1", "google/gemini-2.5-flash", "engine_openrouter_key"),
-    MINIMAX("minimax", "MiniMax", false, "https://api.minimax.chat/v1", "MiniMax-Text-01", "engine_minimax_key");
+    GEMINI_CLOUD(
+        "gemini", "Gemini (Nuvem)", false, "https://generativelanguage.googleapis.com", "gemini-4-hydrogen", "",
+        requiresApiKey = false,
+        officialKeyUrl = "",
+        keyHelpLabel = "Pronto para uso integrado na nuvem — não precisa de chave nem de link."
+    ),
+    OLLAMA(
+        "ollama", "Ollama (Local)", true, "http://127.0.0.1:11434", "qwen2.5:3b", "engine_ollama_key",
+        requiresApiKey = false,
+        officialKeyUrl = "https://ollama.com/download",
+        keyHelpLabel = "Gratuito no seu PC/servidor local — sem chave obrigatória."
+    ),
+    VLLM(
+        "vllm", "vLLM (OpenAI)", true, "http://127.0.0.1:8000/v1", "Qwen/Qwen2.5-7B-Instruct", "engine_vllm_key",
+        requiresApiKey = false,
+        officialKeyUrl = "https://docs.vllm.ai/",
+        keyHelpLabel = "Servidor próprio gratuito — informe apenas o endereço."
+    ),
+    SGLANG(
+        "sglang", "SGLang", true, "http://127.0.0.1:30000/v1", "meta-llama/Llama-3.2-3B-Instruct", "engine_sglang_key",
+        requiresApiKey = false,
+        officialKeyUrl = "https://github.com/sgl-project/sglang",
+        keyHelpLabel = "Servidor próprio gratuito — informe apenas o endereço."
+    ),
+    LLAMACPP(
+        "llamacpp", "llama.cpp", true, "http://127.0.0.1:8080/v1", "local-gguf", "engine_llamacpp_key",
+        requiresApiKey = false,
+        officialKeyUrl = "https://github.com/ggml-org/llama.cpp",
+        keyHelpLabel = "Servidor GGUF gratuito — sem chave obrigatória."
+    ),
+    OPENAI(
+        "openai", "OpenAI", false, "https://api.openai.com/v1", "gpt-4o-mini", "engine_openai_key",
+        requiresApiKey = true,
+        officialKeyUrl = "https://platform.openai.com/api-keys",
+        keyHelpLabel = "Precisa de chave API oficial da OpenAI."
+    ),
+    ANTHROPIC(
+        "anthropic", "Anthropic", false, "https://api.anthropic.com/v1", "claude-3-5-haiku-latest", "engine_anthropic_key",
+        requiresApiKey = true,
+        officialKeyUrl = "https://console.anthropic.com/settings/keys",
+        keyHelpLabel = "Precisa de chave API oficial da Anthropic."
+    ),
+    OPENROUTER(
+        "openrouter", "OpenRouter", false, "https://openrouter.ai/api/v1", "google/gemini-2.5-flash", "engine_openrouter_key",
+        requiresApiKey = true,
+        officialKeyUrl = "https://openrouter.ai/keys",
+        keyHelpLabel = "Precisa de chave API OpenRouter (tem modelos grátis)."
+    ),
+    MINIMAX(
+        "minimax", "MiniMax", false, "https://api.minimax.chat/v1", "MiniMax-Text-01", "engine_minimax_key",
+        requiresApiKey = true,
+        officialKeyUrl = "https://platform.minimax.io/",
+        keyHelpLabel = "Precisa de chave API oficial MiniMax."
+    );
 
     companion object {
         fun fromId(id: String): JarvisEngineType = entries.firstOrNull { it.id == id } ?: GEMINI_CLOUD
@@ -333,7 +381,7 @@ data class OpenJarvisConfigState(
     val activeAgent: JarvisAgentType = JarvisAgentType.ORCHESTRATOR,
     val activeWorkMode: JarvisWorkMode = JarvisWorkMode.ON_DEMAND,
     val activeEngine: JarvisEngineType = JarvisEngineType.GEMINI_CLOUD,
-    val activeModelId: String = "gemini-2.5-flash",
+    val activeModelId: String = "gemini-4-hydrogen",
     val temperature: Float = 0.6f,
     val fastMode: Boolean = false,
     val routingThreshold: Float = 0.45f,
@@ -372,8 +420,8 @@ data class OpenJarvisConfigState(
 
 object OpenJarvisCatalog {
     val models: List<JarvisModelSpec> = listOf(
-        JarvisModelSpec("gemini-2.5-flash", "Gemini 2.5 Flash", JarvisEngineType.GEMINI_CLOUD, 0.0, 0.5, 0.002, "Muito rápido", "Nuvem equilibrada para uso diário, pesquisa e visão."),
-        JarvisModelSpec("gemini-2.5-pro", "Gemini 2.5 Pro", JarvisEngineType.GEMINI_CLOUD, 0.0, 0.5, 0.015, "Inteligente", "Raciocínio profundo, código complexo e análise longa."),
+        JarvisModelSpec("gemini-4-hydrogen", "Gemini 4 Hydrogen", JarvisEngineType.GEMINI_CLOUD, 0.0, 0.5, 0.002, "Muito rápido", "Nuvem principal via Firebase AI Logic (sem precisar de chave API)."),
+        JarvisModelSpec("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite", JarvisEngineType.GEMINI_CLOUD, 0.0, 0.5, 0.001, "Ultra rápido", "Resposta instantânea para comandos curtos e reserva na nuvem."),
         JarvisModelSpec("qwen2.5:3b", "Qwen 2.5 3B (Ollama)", JarvisEngineType.OLLAMA, 1.9, 4.0, 0.0, "Rápido local", "Modelo leve ideal para celular ou PC básico."),
         JarvisModelSpec("llama3.2:3b", "Llama 3.2 3B (Ollama)", JarvisEngineType.OLLAMA, 2.0, 4.0, 0.0, "Rápido local", "Excelente para resumos e comandos diários."),
         JarvisModelSpec("qwen2.5-coder:7b", "Qwen Coder 7B (vLLM)", JarvisEngineType.VLLM, 4.7, 8.0, 0.0, "Médio local", "Especialista em programação para servidor local."),

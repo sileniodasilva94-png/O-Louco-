@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -99,6 +102,10 @@ sealed class RaphaelDestination(
     val icon: ImageVector
 ) {
     data object Raphael : RaphaelDestination("raphael", "Raphael", Icons.Default.GraphicEq)
+    data object Agents : RaphaelDestination("oj_agents", "Agentes", Icons.Default.SmartToy)
+    data object Mechanic : RaphaelDestination("oj_mechanic", "Oficina", Icons.Default.DirectionsCar)
+    data object Dashboard : RaphaelDestination("oj_dashboard", "Dashboard", Icons.Default.Analytics)
+    data object OpenJarvis : RaphaelDestination("oj_settings", "Jarvis", Icons.Default.Tune)
     data object Hoje : RaphaelDestination("hoje", "Hoje", Icons.Default.EventNote)
     data object AiHub : RaphaelDestination("ias", "IAs", Icons.Default.Hub)
     data object Studio : RaphaelDestination("studio", "Criação", Icons.Default.AutoAwesome)
@@ -351,11 +358,43 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
 
     val destinations = listOf(
         RaphaelDestination.Raphael,
-        RaphaelDestination.Hoje,
-        RaphaelDestination.AiHub,
-        RaphaelDestination.Studio,
-        RaphaelDestination.Sistema
+        RaphaelDestination.Agents,
+        RaphaelDestination.Mechanic,
+        RaphaelDestination.Dashboard,
+        RaphaelDestination.OpenJarvis
     )
+
+    val dispatchWithOpenJarvis: (String, Boolean) -> Unit = { prompt, speak ->
+        val memSummary = memories.take(12).map { "${it.title}: ${it.content.take(120)}" }
+        val recentHist = chatMessages.takeLast(8).map { it.role to it.content }
+        viewModel.setBusy(true)
+        viewModel.fetchVisualResearchForChat(prompt)
+        ojViewModel.askWithOpenJarvis(
+            prompt = prompt,
+            memoriesSummary = memSummary,
+            recentHistory = recentHist,
+            onUserMessage = { userText ->
+                viewModel.appendChatMessage("USER", userText, "UTILIZADOR", "CHAT/VOZ")
+            },
+            onReply = { replyText, agentTag, engineTag ->
+                viewModel.appendChatMessage("RAPHAEL", replyText, agentTag, engineTag)
+                viewModel.setBusy(false)
+                if (speak && settings.voiceOutputEnabled) {
+                    if (ojConfig.elevenLabsConnected && ojConfig.elevenLabsVoiceId.isNotBlank()) {
+                        ojViewModel.speakWithElevenLabs(replyText)
+                    } else {
+                        viewModel.speakText(replyText)
+                    }
+                }
+            }
+        )
+    }
+    val latestDispatch by androidx.compose.runtime.rememberUpdatedState(dispatchWithOpenJarvis)
+
+    DisposableEffect(Unit) {
+        viewModel.onExternalAiCommand = { prompt, speak -> latestDispatch(prompt, speak) }
+        onDispose { viewModel.onExternalAiCommand = null }
+    }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
 
@@ -494,10 +533,14 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                                     viewModel.toggleContinuousListening(enabled, hasMicPermission)
                                 },
                                 onSendCommand = { text ->
-                                    val started = System.currentTimeMillis()
-                                    val decision = ojViewModel.analyzePromptBeforeSend(text)
-                                    pendingTelemetry = Triple(text, started, decision.useLocal)
-                                    viewModel.sendCommand(text)
+                                    if (viewModel.isLocalDeviceCommand(text)) {
+                                        val started = System.currentTimeMillis()
+                                        val decision = ojViewModel.analyzePromptBeforeSend(text)
+                                        pendingTelemetry = Triple(text, started, decision.useLocal)
+                                        viewModel.sendCommand(text)
+                                    } else {
+                                        dispatchWithOpenJarvis(text, settings.autoSpeakResponses)
+                                    }
                                 },
                                 onVoiceIntentResult = viewModel::handleVoiceIntentResult,
                                 onSpeakText = { txt ->
@@ -548,7 +591,13 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                                 activeModelLabel = ojConfig.activeModelId,
                                 batteryPercent = ojBattery,
                                 isOnline = isOnlineNow,
-                                lastRoutingDecision = ojConfig.lastRoutingDecision
+                                lastRoutingDecision = ojConfig.lastRoutingDecision,
+                                researchResults = researchResults,
+                                researchReferenceImages = researchReferenceImages,
+                                onOpenInAppWeb = { url, title ->
+                                    activeViewer = com.example.ui.components.InAppViewerPayload.WebPage(url, title)
+                                },
+                                onClearVisualResearch = viewModel::clearVisualResearch
                             )
                         }
 
@@ -817,8 +866,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                                 onUpdateProject = ojViewModel::updateActiveProject,
                                 onAskMechanicAboutPart = { part ->
                                     val q = "Explica a peça ${part.name} (${part.system}) de um carro ${activeProj.engineType} com imagem de referência e link."
-                                    ojViewModel.analyzePromptBeforeSend(q)
-                                    viewModel.sendCommand(q)
+                                    dispatchWithOpenJarvis(q, settings.autoSpeakResponses)
                                     navigateRoute(RaphaelDestination.Raphael.route)
                                 }
                             )
@@ -902,8 +950,11 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                                 skillsCount = ojSkills.size,
                                 onOpenDrawer = openDrawer,
                                 onRunAsk = { q ->
-                                    ojViewModel.analyzePromptBeforeSend(q)
-                                    viewModel.sendCommand(q)
+                                    if (viewModel.isLocalDeviceCommand(q)) {
+                                        viewModel.sendCommand(q)
+                                    } else {
+                                        dispatchWithOpenJarvis(q, settings.autoSpeakResponses)
+                                    }
                                     navigateRoute(RaphaelDestination.Raphael.route)
                                 },
                                 onOpenChat = { navigateRoute(RaphaelDestination.Raphael.route) },
@@ -930,7 +981,11 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                                 onCancelTask = ojViewModel::cancelTask,
                                 onSaveTestTelegram = ojViewModel::saveAndTestTelegram,
                                 onSendTelegram = ojViewModel::sendTelegramTestMessage,
-                                onSaveTestDiscord = ojViewModel::saveAndTestDiscord
+                                onSaveTestDiscord = ojViewModel::saveAndTestDiscord,
+                                onSendWaImage = ojViewModel::sendWhatsAppImage,
+                                onSendWaDocument = ojViewModel::sendWhatsAppDocument,
+                                onSendWaInteractive = ojViewModel::sendWhatsAppInteractive,
+                                onOpenDirectWa = ojViewModel::openDirectWhatsApp
                             )
                         }
                         composable("oj_settings") {
@@ -962,7 +1017,10 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                                 onDismissProposal = ojViewModel::dismissLearningProposal,
                                 onRollbackLearning = ojViewModel::rollbackLearningSnapshot,
                                 onSetTelemetryOptIn = ojViewModel::setTelemetryOptIn,
-                                onSetWakeWord = ojViewModel::setWakeWordEnabled,
+                                onSetWakeWord = { enabled ->
+                                    ojViewModel.setWakeWordEnabled(enabled)
+                                    viewModel.updateWakeWordEnabled(enabled)
+                                },
                                 onSetLiveConv = ojViewModel::setLiveConversationEnabled,
                                 onSetPulsingSphere = ojViewModel::setUsePulsingSphere,
                                 onRunDoctor = { ojViewModel.runDoctor(memories.size) },
@@ -970,7 +1028,14 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                                 onExportBackup = { exportBackupLauncher.launch("raphael_backup.json") },
                                 onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "text/*")) },
                                 onWipeAll = ojViewModel::wipeAllOpenJarvisData,
-                                onOpenLegacySettings = { navigateTo(RaphaelDestination.Sistema) }
+                                onOpenLegacySettings = { navigateTo(RaphaelDestination.Sistema) },
+                                onEnqueueDownload = { url -> ojViewModel.enqueueUniversalDownload(url) },
+                                onScheduleBgTask = { title, cmd, delayMin ->
+                                    ojViewModel.scheduleBackgroundTask(title, cmd, "AI", delayMin)
+                                },
+                                onOpenBatterySettings = {
+                                    viewModel.executeDeviceAction { viewModel.deviceController.openBatteryOptimizationSettings() }
+                                }
                             )
                         }
                     }
@@ -1005,9 +1070,9 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
             payload = viewerPayload,
             onDismiss = { activeViewer = null },
             onDownloadUrl = { url, title ->
-                when (viewerPayload) {
-                    is com.example.ui.components.InAppViewerPayload.Image -> viewModel.downloadImageToGallery(url, title)
-                    else -> viewModel.downloadFileUrl(url, title)
+                val res = ojViewModel.enqueueUniversalDownload(url, title)
+                if (!res.success && viewerPayload is com.example.ui.components.InAppViewerPayload.Image) {
+                    viewModel.downloadImageToGallery(url, title)
                 }
             }
         )

@@ -4,11 +4,13 @@ import com.example.openjarvis.JarvisAgentType
 import com.example.openjarvis.JarvisEngineType
 import com.example.openjarvis.JarvisPreset
 import com.example.openjarvis.JarvisWorkMode
+import com.example.openjarvis.OpenJarvisActionPlanner
 import com.example.openjarvis.OpenJarvisCatalog
 import com.example.openjarvis.OpenJarvisConfigState
 import com.example.openjarvis.OpenJarvisPart
 import com.example.openjarvis.OpenJarvisRouter
 import com.example.openjarvis.PerformanceProfile
+import com.example.openjarvis.RaphaelUniversalDownloader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -52,7 +54,59 @@ class OpenJarvisCoreTest {
         assertTrue(OpenJarvisRouter.isValidServerUrl("http://127.0.0.1:11434", allowLoopbackHttp = true))
         assertTrue(OpenJarvisRouter.isValidServerUrl("http://localhost:8000/v1", allowLoopbackHttp = true))
         assertFalse(OpenJarvisRouter.isValidServerUrl("http://example.com/api", allowLoopbackHttp = true))
+        assertFalse(OpenJarvisRouter.isValidServerUrl("http://localhost.evil.com/api", allowLoopbackHttp = true))
         assertFalse(OpenJarvisRouter.isValidServerUrl("javascript:alert(1)"))
         assertFalse(OpenJarvisRouter.isValidServerUrl(""))
+    }
+
+    @Test
+    fun actionPlanner_detectsIntentsAndDownloadRequests() {
+        assertTrue(OpenJarvisActionPlanner.isDownloadRequest("baixa https://example.com/video.mp4"))
+        assertEquals("DOWNLOAD", OpenJarvisActionPlanner.detectIntent("baixa https://example.com/foto.png"))
+        assertEquals("MECHANIC_3D", OpenJarvisActionPlanner.detectIntent("como desmontar o motor do carro"))
+        assertEquals("CODE_ACT", OpenJarvisActionPlanner.detectIntent("corrige esse bug em kotlin"))
+        assertEquals("DEEP_RESEARCH", OpenJarvisActionPlanner.detectIntent("pesquisa noticias sobre energia"))
+        assertEquals("BRIEFING", OpenJarvisActionPlanner.detectIntent("bom dia faz meu briefing"))
+        assertEquals("CHAT", OpenJarvisActionPlanner.detectIntent("olá tudo bem?"))
+        assertEquals(
+            "https://example.com/a.mp4",
+            OpenJarvisActionPlanner.extractFirstHttpsUrl("por favor baixa https://example.com/a.mp4.")
+        )
+    }
+
+    @Test
+    fun universalDownloader_enforcesSafeHttpsAndSanitizesNames() {
+        assertTrue(RaphaelUniversalDownloader.isSafeDownloadUrl("https://cdn.example.com/clip.mp4"))
+        assertFalse(RaphaelUniversalDownloader.isSafeDownloadUrl("http://cdn.example.com/clip.mp4"))
+        assertFalse(RaphaelUniversalDownloader.isSafeDownloadUrl("https://127.0.0.1/secret.pdf"))
+        assertFalse(RaphaelUniversalDownloader.isSafeDownloadUrl("https://192.168.1.5/file.zip"))
+        assertFalse(RaphaelUniversalDownloader.isSafeDownloadUrl("https://169.254.169.254/latest/meta-data"))
+        assertEquals(
+            "video_legal.mp4",
+            RaphaelUniversalDownloader.sanitizeFileName("https://cdn.example.com/dir/video legal.mp4?token=123#top")
+        )
+        assertEquals(
+            "arquivo_seguro.pdf",
+            RaphaelUniversalDownloader.sanitizeFileName("../../arquivo:seguro.pdf")
+        )
+    }
+
+    @Test
+    fun enginesAndElevenLabs_exposeConditionalKeysOfficialLinksAndFreeVoices() {
+        assertFalse(JarvisEngineType.GEMINI_CLOUD.requiresApiKey)
+        assertTrue(JarvisEngineType.GEMINI_CLOUD.officialKeyUrl.isBlank())
+        assertFalse(JarvisEngineType.OLLAMA.requiresApiKey)
+        assertTrue(JarvisEngineType.OLLAMA.officialKeyUrl.startsWith("https://"))
+        listOf(
+            JarvisEngineType.OPENAI,
+            JarvisEngineType.ANTHROPIC,
+            JarvisEngineType.OPENROUTER,
+            JarvisEngineType.MINIMAX
+        ).forEach { eng ->
+            assertTrue("${eng.name} should require API key", eng.requiresApiKey)
+            assertTrue("${eng.name} should have HTTPS official URL", eng.officialKeyUrl.startsWith("https://"))
+        }
+        assertEquals("https://api.anthropic.com/v1", JarvisEngineType.ANTHROPIC.defaultUrl)
+        assertTrue(com.example.openjarvis.ElevenLabsVoiceManager.freeTierVoices.size >= 8)
     }
 }

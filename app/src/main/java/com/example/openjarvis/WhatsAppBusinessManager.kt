@@ -202,6 +202,143 @@ class WhatsAppBusinessManager(private val context: Context) {
         }
     }
 
+    suspend fun sendImageMessage(
+        toRaw: String,
+        imageUrl: String,
+        caption: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = RaphaelSecretVault.getSecret(context, RaphaelSecretVault.WA_ACCESS_TOKEN)
+            val phoneId = RaphaelSecretVault.getSecret(context, RaphaelSecretVault.WA_PHONE_NUMBER_ID)
+            require(token.isNotBlank() && phoneId.isNotBlank()) { "Configure Token e Phone Number ID." }
+            val to = normalizePhoneDigits(toRaw)
+            require(isValidPhoneE164(to)) { "Número inválido (use DDI + DDD + número)." }
+            val cleanUrl = imageUrl.trim()
+            require(OpenJarvisRouter.isValidServerUrl(cleanUrl, allowLoopbackHttp = false)) {
+                "Informe um link HTTPS público válido para a imagem."
+            }
+            val imgObj = JSONObject().put("link", cleanUrl)
+            if (caption.isNotBlank()) imgObj.put("caption", caption.trim().take(1024))
+            val payload = JSONObject().apply {
+                put("messaging_product", "whatsapp")
+                put("to", to)
+                put("type", "image")
+                put("image", imgObj)
+            }
+            val req = Request.Builder()
+                .url("$GRAPH_BASE/$phoneId/messages")
+                .addHeader("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException(friendlyGraphError(resp.code, body))
+                "Imagem enviada no WhatsApp para +$to."
+            }
+        }
+    }
+
+    suspend fun sendDocumentMessage(
+        toRaw: String,
+        documentUrl: String,
+        filename: String = "documento.pdf",
+        caption: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = RaphaelSecretVault.getSecret(context, RaphaelSecretVault.WA_ACCESS_TOKEN)
+            val phoneId = RaphaelSecretVault.getSecret(context, RaphaelSecretVault.WA_PHONE_NUMBER_ID)
+            require(token.isNotBlank() && phoneId.isNotBlank()) { "Configure Token e Phone Number ID." }
+            val to = normalizePhoneDigits(toRaw)
+            require(isValidPhoneE164(to)) { "Número inválido (use DDI + DDD + número)." }
+            val cleanUrl = documentUrl.trim()
+            require(OpenJarvisRouter.isValidServerUrl(cleanUrl, allowLoopbackHttp = false)) {
+                "Informe um link HTTPS público válido para o documento."
+            }
+            val safeName = RaphaelUniversalDownloader.sanitizeFileName(filename.ifBlank { "documento.pdf" })
+            val docObj = JSONObject().put("link", cleanUrl).put("filename", safeName)
+            if (caption.isNotBlank()) docObj.put("caption", caption.trim().take(1024))
+            val payload = JSONObject().apply {
+                put("messaging_product", "whatsapp")
+                put("to", to)
+                put("type", "document")
+                put("document", docObj)
+            }
+            val req = Request.Builder()
+                .url("$GRAPH_BASE/$phoneId/messages")
+                .addHeader("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException(friendlyGraphError(resp.code, body))
+                "Documento '$safeName' enviado para +$to."
+            }
+        }
+    }
+
+    suspend fun sendInteractiveButtons(
+        toRaw: String,
+        bodyText: String,
+        buttonLabels: List<String>
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val token = RaphaelSecretVault.getSecret(context, RaphaelSecretVault.WA_ACCESS_TOKEN)
+            val phoneId = RaphaelSecretVault.getSecret(context, RaphaelSecretVault.WA_PHONE_NUMBER_ID)
+            require(token.isNotBlank() && phoneId.isNotBlank()) { "Configure Token e Phone Number ID." }
+            val to = normalizePhoneDigits(toRaw)
+            require(isValidPhoneE164(to)) { "Número inválido (use DDI + DDD + número)." }
+            require(bodyText.isNotBlank()) { "Escreva o texto da mensagem interativa." }
+            val cleanButtons = buttonLabels.map { it.trim().take(20) }.filter { it.isNotBlank() }.take(3)
+            require(cleanButtons.isNotEmpty()) { "Informe pelo menos 1 botão (até 3)." }
+
+            val btnsArr = JSONArray()
+            cleanButtons.forEachIndexed { idx, label ->
+                btnsArr.put(
+                    JSONObject()
+                        .put("type", "reply")
+                        .put("reply", JSONObject().put("id", "btn_${idx + 1}").put("title", label))
+                )
+            }
+            val payload = JSONObject().apply {
+                put("messaging_product", "whatsapp")
+                put("to", to)
+                put("type", "interactive")
+                put(
+                    "interactive",
+                    JSONObject()
+                        .put("type", "button")
+                        .put("body", JSONObject().put("text", bodyText.trim().take(1024)))
+                        .put("action", JSONObject().put("buttons", btnsArr))
+                )
+            }
+            val req = Request.Builder()
+                .url("$GRAPH_BASE/$phoneId/messages")
+                .addHeader("Authorization", "Bearer $token")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) throw IllegalStateException(friendlyGraphError(resp.code, body))
+                "Mensagem interativa com ${cleanButtons.size} botão(ões) enviada para +$to."
+            }
+        }
+    }
+
+    fun openDirectWhatsAppChat(toRaw: String, message: String): Result<String> = runCatching {
+        val to = normalizePhoneDigits(toRaw)
+        val encoded = android.net.Uri.encode(message.trim())
+        val uri = if (to.isNotBlank()) {
+            android.net.Uri.parse("https://wa.me/$to?text=$encoded")
+        } else {
+            android.net.Uri.parse("https://wa.me/?text=$encoded")
+        }
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        "Abrindo conversa direta no WhatsApp!"
+    }
+
     suspend fun testTelegram(): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val token = RaphaelSecretVault.getSecret(context, RaphaelSecretVault.TELEGRAM_BOT_TOKEN)
