@@ -98,7 +98,6 @@ import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.ai.MissionStep
-import com.example.ai.maskApiKey
 import com.example.config.AiProviderType
 import com.example.config.RaphaelSettings
 import com.example.core.PendingSensitiveAction
@@ -359,23 +358,7 @@ fun RaphaelHubScreen(
                 }
             }
 
-            // Compact "Sua chave" bar right at app start (like screenshot: Gemini · ····ykug [Substituir])
-            val activeKeyRaw = when (settings.activeProvider) {
-                AiProviderType.GEMINI_REST -> settings.geminiApiKey
-                AiProviderType.OPENAI -> settings.openAiApiKey
-                AiProviderType.XAI_GROK -> settings.xaiApiKey
-                AiProviderType.OPENROUTER -> settings.openRouterApiKey
-                AiProviderType.GROQ -> settings.groqApiKey
-                AiProviderType.MISTRAL -> settings.mistralApiKey
-                AiProviderType.HUGGINGFACE -> settings.huggingFaceApiKey
-                else -> settings.geminiApiKey
-            }
-            val activeLabel = if (settings.activeProvider == AiProviderType.POLLINATIONS) {
-                if (settings.geminiApiKey.isNotBlank()) "Gemini" else "Pollinations"
-            } else {
-                settings.activeProvider.displayName
-            }
-            val hasActiveKey = activeKeyRaw.isNotBlank()
+            // Clean OpenJarvis Cloud & Server Status Pill (replaces legacy API-key bar)
             val voskReady = voskState.installedModelIds.isNotEmpty()
             Row(
                 modifier = Modifier
@@ -387,10 +370,10 @@ fun RaphaelHubScreen(
                     onClick = onOpenChaveScreen,
                     shape = RoundedCornerShape(14.dp),
                     color = ElevatedHoloSurface,
-                    border = BorderStroke(1.dp, if (hasActiveKey) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else HoloPanelBorder),
+                    border = BorderStroke(1.dp, HoloEmerald.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .weight(1.15f)
-                        .testTag("home_chave_pill")
+                        .testTag("home_openjarvis_pill")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
@@ -399,15 +382,14 @@ fun RaphaelHubScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(
-                                imageVector = Icons.Default.Key,
-                                contentDescription = "Chave API",
-                                tint = if (hasActiveKey) HoloEmerald else MaterialTheme.colorScheme.primary,
+                                imageVector = Icons.Default.GraphicEq,
+                                contentDescription = "Motor OpenJarvis",
+                                tint = HoloEmerald,
                                 modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (hasActiveKey) "$activeLabel · ${maskApiKey(activeKeyRaw)}"
-                                else "$activeLabel · Grátis",
+                                text = "$activeModelLabel · No ar",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -416,9 +398,9 @@ fun RaphaelHubScreen(
                         }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (hasActiveKey) "Trocar" else "Chave",
+                            text = "Servidores",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = HoloCyan
                         )
                     }
                 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.HealthAndSafety
@@ -50,9 +51,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -61,6 +65,7 @@ import com.example.openjarvis.BenchmarkItem
 import com.example.openjarvis.DiagnosticItem
 import com.example.openjarvis.ElevenLabsVoice
 import com.example.openjarvis.ElevenLabsVoiceManager
+import com.example.openjarvis.OpenJarvisServerTemplates
 import com.example.openjarvis.JarvisEngineType
 import com.example.openjarvis.JarvisModelSpec
 import com.example.openjarvis.LearningEvent
@@ -128,13 +133,19 @@ fun OpenJarvisSettingsScreen(
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+    val clipboard = LocalClipboardManager.current
+    var selectedTemplate by remember { mutableStateOf(OpenJarvisServerTemplates.all.first()) }
+    var copiedFeedback by remember { mutableStateOf("") }
     val ramGb = remember { OpenJarvisRouter.availableRamGb(context) }
 
     var elevenKey by remember { mutableStateOf(RaphaelSecretVault.getSecret(context, RaphaelSecretVault.ELEVENLABS_API_KEY)) }
     var showElevenKey by remember { mutableStateOf(false) }
 
     var selectedEngine by remember(config.activeEngine) { mutableStateOf(config.activeEngine) }
-    var engineUrl by remember(selectedEngine) { mutableStateOf(config.engineUrls[selectedEngine.id] ?: selectedEngine.defaultUrl) }
+    var pendingTemplateUrl by remember { mutableStateOf<String?>(null) }
+    var engineUrl by remember(selectedEngine, pendingTemplateUrl) {
+        mutableStateOf(pendingTemplateUrl ?: config.engineUrls[selectedEngine.id] ?: selectedEngine.defaultUrl)
+    }
     var engineModel by remember(selectedEngine) { mutableStateOf(config.engineModels[selectedEngine.id] ?: selectedEngine.defaultModel) }
     var engineKey by remember(selectedEngine) { mutableStateOf(if (selectedEngine.secretKeyName.isNotBlank()) RaphaelSecretVault.getSecret(context, selectedEngine.secretKeyName) else "") }
     var showEngineKey by remember { mutableStateOf(false) }
@@ -276,12 +287,17 @@ fun OpenJarvisSettingsScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         OutlinedTextField(value = engineModel, onValueChange = { engineModel = it }, label = { Text("Nome do modelo") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                        if (selectedEngine.requiresApiKey) {
+                        if (selectedEngine != JarvisEngineType.GEMINI_CLOUD) {
                             Spacer(Modifier.height(6.dp))
                             OutlinedTextField(
                                 value = engineKey,
                                 onValueChange = { engineKey = it },
-                                label = { Text("Chave API (obrigatória — cofre seguro)") },
+                                label = {
+                                    Text(
+                                        if (selectedEngine.requiresApiKey) "Chave API (obrigatória — cofre seguro)"
+                                        else "Token Bearer (opcional — ex: OPENJARVIS_TOKEN)"
+                                    )
+                                },
                                 visualTransformation = if (showEngineKey) VisualTransformation.None else PasswordVisualTransformation(),
                                 trailingIcon = {
                                     IconButton(onClick = { showEngineKey = !showEngineKey }) {
@@ -289,7 +305,7 @@ fun OpenJarvisSettingsScreen(
                                     }
                                 },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().testTag("engine_key_or_token_input")
                             )
                         }
                         Spacer(Modifier.height(8.dp))
@@ -298,6 +314,87 @@ fun OpenJarvisSettingsScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = HoloCyan, contentColor = Color.Black),
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Salvar e ativar ${selectedEngine.label}", fontWeight = FontWeight.Bold) }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                // Ready-to-run Server Code & Commands (NO old key-based system)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = DeepSpaceSurface,
+                    modifier = Modifier.fillMaxWidth().border(1.dp, HoloEmerald.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text("Servidores no Ar & Código Pronto", color = HoloEmerald, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Copie o código real abaixo para subir seu próprio servidor OpenJarvis, Ollama, vLLM, SGLang ou llama.cpp e cole o endereço acima. Sem chaves hardcoded!",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 8.dp)
+                        ) {
+                            OpenJarvisServerTemplates.all.forEach { tpl ->
+                                FilterChip(
+                                    selected = selectedTemplate.id == tpl.id,
+                                    onClick = { selectedTemplate = tpl; copiedFeedback = "" },
+                                    label = { Text(tpl.title.substringBefore(" (")) },
+                                    modifier = Modifier.testTag("chip_srv_${tpl.id}")
+                                )
+                            }
+                        }
+                        Text(selectedTemplate.title, color = HoloCyan, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                        Text(selectedTemplate.subtitle, color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AbyssalVoid,
+                            modifier = Modifier.fillMaxWidth().border(1.dp, HoloPanelBorder, RoundedCornerShape(12.dp))
+                        ) {
+                            Text(
+                                text = selectedTemplate.code,
+                                color = HoloEmerald,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(10.dp).horizontalScroll(rememberScrollState())
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(selectedTemplate.code))
+                                    copiedFeedback = "Copiado!"
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = HoloEmerald, contentColor = Color.Black),
+                                modifier = Modifier.weight(1f).testTag("btn_copy_server_code")
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (copiedFeedback.isNotBlank()) copiedFeedback else "Copiar", fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val targetEngine = when (selectedTemplate.id) {
+                                        "ollama" -> JarvisEngineType.OLLAMA
+                                        "sglang" -> JarvisEngineType.SGLANG
+                                        "llamacpp" -> JarvisEngineType.LLAMACPP
+                                        else -> JarvisEngineType.VLLM
+                                    }
+                                    pendingTemplateUrl = selectedTemplate.defaultUrl
+                                    selectedEngine = targetEngine
+                                    engineUrl = selectedTemplate.defaultUrl
+                                    copiedFeedback = "URL aplicada!"
+                                },
+                                modifier = Modifier.weight(0.9f).testTag("btn_apply_server_url")
+                            ) { Text("Usar URL") }
+                            OutlinedButton(
+                                onClick = { runCatching { uriHandler.openUri(selectedTemplate.officialUrl) } },
+                                modifier = Modifier.weight(0.8f)
+                            ) { Text("Docs") }
+                        }
                     }
                 }
 
@@ -606,7 +703,7 @@ fun OpenJarvisSettingsScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = onOpenLegacySettings, modifier = Modifier.fillMaxWidth()) {
-                    Text("Abrir Configurações Avançadas Raphael (Permissões / Chaves / Offline)")
+                    Text("Abrir Configurações Avançadas Raphael (Permissões / Voz Offline)")
                 }
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(

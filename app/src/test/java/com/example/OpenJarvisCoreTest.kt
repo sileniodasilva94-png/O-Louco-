@@ -109,4 +109,20 @@ class OpenJarvisCoreTest {
         assertEquals("https://api.anthropic.com/v1", JarvisEngineType.ANTHROPIC.defaultUrl)
         assertTrue(com.example.openjarvis.ElevenLabsVoiceManager.freeTierVoices.size >= 8)
     }
+
+    @Test
+    fun serverTemplates_exposeAllLiveServersWithSafeCode() {
+        val templates = com.example.openjarvis.OpenJarvisServerTemplates.all
+        assertEquals(5, templates.size)
+        templates.forEach { tpl ->
+            assertTrue("${tpl.id} should have HTTPS officialUrl", tpl.officialUrl.startsWith("https://"))
+            assertTrue("${tpl.id} should have non-blank code", tpl.code.isNotBlank())
+            assertFalse("${tpl.id} must not hardcode sk- keys", tpl.code.contains("sk-"))
+        }
+        val oj = templates.first { it.id == "openjarvis_py" }
+        assertTrue(oj.code.contains("/health"))
+        assertTrue(oj.code.contains("/v1/chat/completions"))
+        assertTrue(oj.code.contains("OPENJARVIS_TOKEN"))
+    }
 }
+

@@ -554,9 +554,13 @@ class OpenJarvisViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun selectElevenLabsVoice(voice: ElevenLabsVoice) {
-        updateConfig { it.copy(elevenLabsVoiceId = voice.voiceId, elevenLabsVoiceName = voice.name, elevenLabsConnected = true) }
+        val hasKey = RaphaelSecretVault.getSecret(appCtx, RaphaelSecretVault.ELEVENLABS_API_KEY).isNotBlank()
+        updateConfig { it.copy(elevenLabsVoiceId = voice.voiceId, elevenLabsVoiceName = voice.name, elevenLabsConnected = hasKey) }
         recordLearning("PREFERENCIA", "Voz ElevenLabs escolhida: ${voice.name}")
-        postBanner("Voz oficial definida: ${voice.name}")
+        postBanner(
+            if (hasKey) "Voz oficial definida: ${voice.name}"
+            else "Voz ${voice.name} selecionada. Cole uma chave grátis ElevenLabs para áudio realista (usando voz do Android até lá)."
+        )
     }
 
     fun speakWithElevenLabs(text: String) {
@@ -888,7 +892,7 @@ class OpenJarvisViewModel(application: Application) : AndroidViewModel(applicati
         _tasks.value = emptyList()
         _auditLog.value = emptyList()
         _threads.value = emptyList()
-        _voices.value = emptyList()
+        _voices.value = ElevenLabsVoiceManager.freeTierVoices
         _waTemplates.value = emptyList()
         postBanner("Dados locais e chaves do cofre apagados.")
     }
@@ -1014,6 +1018,9 @@ class OpenJarvisViewModel(application: Application) : AndroidViewModel(applicati
                     summary = "${plan.optimalAgent.shortTitle} respondeu em ${reply.latencyMs}ms via ${reply.engineUsed}",
                     detail = clean.take(60)
                 )
+                if (reply.errorNote.isNotBlank()) {
+                    postBanner(reply.errorNote)
+                }
                 onReply(
                     reply.text,
                     plan.optimalAgent.shortTitle,

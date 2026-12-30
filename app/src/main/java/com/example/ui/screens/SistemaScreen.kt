@@ -243,7 +243,8 @@ fun SistemaScreen(
                     onUpdateVoiceCaptureMode = onUpdateVoiceCaptureMode,
                     onUpdatePalette = onUpdatePalette,
                     onUpdateConfirmSensitive = onUpdateConfirmSensitive,
-                    onUpdateShowInstallBanner = onUpdateShowInstallBanner
+                    onUpdateShowInstallBanner = onUpdateShowInstallBanner,
+                    onOpenOllamaSettings = onOpenOllamaSettings
                 )
             }
         }

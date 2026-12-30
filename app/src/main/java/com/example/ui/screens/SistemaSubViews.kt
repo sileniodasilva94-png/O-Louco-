@@ -59,17 +59,9 @@ fun SettingsSubView(
     onUpdateVoiceCaptureMode: (VoiceCaptureMode) -> Unit,
     onUpdatePalette: (HologramThemePalette) -> Unit,
     onUpdateConfirmSensitive: (Boolean) -> Unit,
-    onUpdateShowInstallBanner: (Boolean) -> Unit
+    onUpdateShowInstallBanner: (Boolean) -> Unit,
+    onOpenOllamaSettings: () -> Unit = {}
 ) {
-    var pollKey by remember(settings.pollinationsApiKey) { mutableStateOf(settings.pollinationsApiKey) }
-    var pollTextModel by remember(settings.pollinationsTextModel) { mutableStateOf(settings.pollinationsTextModel) }
-    var pollImageModel by remember(settings.pollinationsImageModel) { mutableStateOf(settings.pollinationsImageModel) }
-
-    var tpName by remember(settings.thirdPartyName) { mutableStateOf(settings.thirdPartyName) }
-    var tpEndpoint by remember(settings.thirdPartyEndpoint) { mutableStateOf(settings.thirdPartyEndpoint) }
-    var tpKey by remember(settings.thirdPartyApiKey) { mutableStateOf(settings.thirdPartyApiKey) }
-    var tpModel by remember(settings.thirdPartyModel) { mutableStateOf(settings.thirdPartyModel) }
-
     var pitch by remember(settings.voicePitch) { mutableFloatStateOf(settings.voicePitch) }
     var rate by remember(settings.voiceRate) { mutableFloatStateOf(settings.voiceRate) }
 
@@ -123,95 +115,29 @@ fun SettingsSubView(
             }
         }
 
-        // 2. AI Providers
+        // 2. Unified OpenJarvis Cloud & Servers (replaces legacy key-based AI panel)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = ElevatedHoloSurface),
                 border = BorderStroke(1.dp, HoloPanelBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "PROVEDORES DE INTELIGÊNCIA ARTIFICIAL",
+                        text = "CÉREBRO ATIVO • OPENJARVIS CLOUD & SERVIDORES",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
-                    AiProviderType.entries.forEach { prov ->
-                        FilterChip(
-                            selected = settings.activeProvider == prov,
-                            onClick = { onUpdateProvider(prov) },
-                            label = { Text(prov.displayName) },
-                            modifier = Modifier.testTag("provider_chip_${prov.name.lowercase()}")
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("Configuração Pollinations AI", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = pollTextModel,
-                        onValueChange = { pollTextModel = it },
-                        label = { Text("Modelo de texto (ex: openai)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = pollImageModel,
-                        onValueChange = { pollImageModel = it },
-                        label = { Text("Modelo de imagem (ex: flux)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = pollKey,
-                        onValueChange = { pollKey = it },
-                        label = { Text("Chave API Pollinations (opcional)") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                    Text(
+                        text = "O sistema antigo de chaves manuais (Pollinations/Groq/etc.) foi removido. Agora o Raphael usa o cérebro unificado Gemini Cloud (0 chave) com suporte direto a servidores Ollama, vLLM, SGLang, llama.cpp e OpenJarvis Python Server.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(
-                        onClick = { onUpdatePollinations(pollKey, pollTextModel, pollImageModel) },
-                        modifier = Modifier.fillMaxWidth()
+                        onClick = onOpenOllamaSettings,
+                        modifier = Modifier.fillMaxWidth().testTag("btn_sistema_open_openjarvis")
                     ) {
-                        Text("Guardar Pollinations")
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text("Terceiro Provedor (API compatível HTTPS)", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = tpName,
-                        onValueChange = { tpName = it },
-                        label = { Text("Nome do provedor") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tpEndpoint,
-                        onValueChange = { tpEndpoint = it },
-                        label = { Text("Endpoint HTTPS (/chat/completions)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tpModel,
-                        onValueChange = { tpModel = it },
-                        label = { Text("Nome do modelo") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = tpKey,
-                        onValueChange = { tpKey = it },
-                        label = { Text("Chave API secreta") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = { onUpdateThirdParty(tpName, tpEndpoint, tpKey, tpModel) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Guardar Terceiro Provedor")
+                        Text("Abrir Motores, Servidores & Código OpenJarvis")
                     }
                 }
             }

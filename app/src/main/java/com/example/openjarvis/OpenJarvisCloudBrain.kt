@@ -57,6 +57,7 @@ class OpenJarvisCloudBrain(private val context: Context) {
         val preferred = plan.selectedEngine
 
         // 1. Try user's chosen OpenJarvis engine first
+        var externalError = ""
         if (preferred != JarvisEngineType.GEMINI_CLOUD) {
             val externalRes = callExternalEngine(preferred, prompt, plan, config, recentHistory)
             if (externalRes.isSuccess) {
@@ -71,6 +72,8 @@ class OpenJarvisCloudBrain(private val context: Context) {
                         isLocal = preferred.isLocal
                     )
                 }
+            } else {
+                externalError = externalRes.exceptionOrNull()?.message?.take(100).orEmpty()
             }
         }
 
@@ -80,13 +83,17 @@ class OpenJarvisCloudBrain(private val context: Context) {
             if (cloudRes.isSuccess) {
                 val (txt, modelName) = cloudRes.getOrThrow()
                 if (txt.isNotBlank()) {
+                    val failoverNote = if (externalError.isNotBlank()) {
+                        "${preferred.label} falhou ($externalError) — respondido via Gemini Cloud."
+                    } else ""
                     return OpenJarvisBrainReply(
                         success = true,
                         text = txt,
                         engineUsed = if (preferred == JarvisEngineType.GEMINI_CLOUD) "Gemini Cloud" else "Gemini Cloud (reserva)",
                         modelUsed = modelName,
                         latencyMs = (System.currentTimeMillis() - started).coerceAtLeast(10L),
-                        isLocal = false
+                        isLocal = false,
+                        errorNote = failoverNote
                     )
                 }
             }
@@ -186,11 +193,11 @@ class OpenJarvisCloudBrain(private val context: Context) {
                         put("stream", false)
                         put("options", JSONObject().put("temperature", config.temperature.toDouble()))
                     }
-                    val req = Request.Builder()
+                    val reqBuilder = Request.Builder()
                         .url("$baseUrl/api/chat")
                         .post(payload.toString().toRequestBody(JSON_MEDIA))
-                        .build()
-                    client.newCall(req).execute().use { resp ->
+                    if (apiKey.isNotBlank()) reqBuilder.addHeader("Authorization", "Bearer $apiKey")
+                    client.newCall(reqBuilder.build()).execute().use { resp ->
                         val body = resp.body?.string().orEmpty()
                         require(resp.isSuccessful) { "Ollama HTTP ${resp.code}" }
                         JSONObject(body).optJSONObject("message")?.optString("content").orEmpty()
@@ -210,8 +217,13 @@ class OpenJarvisCloudBrain(private val context: Context) {
                         put("system", plan.systemPrompt)
                         put("messages", msgs)
                     }
+                    val anthEndpoint = when {
+                        baseUrl.endsWith("/messages") -> baseUrl
+                        baseUrl.endsWith("/v1") -> "$baseUrl/messages"
+                        else -> "$baseUrl/v1/messages"
+                    }
                     val req = Request.Builder()
-                        .url("$baseUrl/messages")
+                        .url(anthEndpoint)
                         .addHeader("x-api-key", apiKey)
                         .addHeader("anthropic-version", "2023-06-01")
                         .post(payload.toString().toRequestBody(JSON_MEDIA))

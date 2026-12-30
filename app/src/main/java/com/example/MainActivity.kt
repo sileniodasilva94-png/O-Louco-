@@ -67,8 +67,6 @@ import com.example.ai.configureAppCheck
 import com.example.openjarvis.OpenJarvisRouter
 import com.example.openjarvis.OpenJarvisViewModel
 import com.example.ui.RaphaelViewModel
-import com.example.ui.screens.AiHubScreen
-import com.example.ui.screens.ChaveScreen
 import com.example.ui.screens.HojeScreen
 import com.example.ui.screens.MechanicalWorkshopScreen
 import com.example.ui.screens.OfflineModeScreen
@@ -107,10 +105,8 @@ sealed class RaphaelDestination(
     data object Dashboard : RaphaelDestination("oj_dashboard", "Dashboard", Icons.Default.Analytics)
     data object OpenJarvis : RaphaelDestination("oj_settings", "Jarvis", Icons.Default.Tune)
     data object Hoje : RaphaelDestination("hoje", "Hoje", Icons.Default.EventNote)
-    data object AiHub : RaphaelDestination("ias", "IAs", Icons.Default.Hub)
     data object Studio : RaphaelDestination("studio", "Criação", Icons.Default.AutoAwesome)
     data object Sistema : RaphaelDestination("sistema", "Sistema", Icons.Default.Tune)
-    data object Chave : RaphaelDestination("chave", "Chave", Icons.Default.Key)
     data object Offline : RaphaelDestination("offline", "Offline", Icons.Default.GraphicEq)
 }
 
@@ -565,7 +561,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                                     viewModel.executeDeviceAction { viewModel.deviceController.openAppPermissionSettings() }
                                 },
                                 onDismissInstallSetup = { viewModel.updateHideInstallSetupBanner(true) },
-                                onOpenChaveScreen = { navController.navigate(RaphaelDestination.Chave.route) },
+                                onOpenChaveScreen = { navigateRoute("oj_settings") },
                                 voskState = voskState,
                                 onOpenOfflineScreen = { navController.navigate(RaphaelDestination.Offline.route) },
                                 creatorVerified = creatorSecurityState.creatorVerified,
@@ -614,51 +610,6 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                             )
                         }
 
-                        composable(RaphaelDestination.AiHub.route) {
-                            AiHubScreen(
-                                settings = settings,
-                                isTestingConnection = isTestingKeyless,
-                                lastConnectionStatus = keylessStatus,
-                                onSelectProvider = viewModel::updateProvider,
-                                onOpenChaveScreen = { navController.navigate(RaphaelDestination.Chave.route) },
-                                onSelectAreaModel = viewModel::selectKeylessAreaModel,
-                                onSelectVoiceEngine = viewModel::selectKeylessVoiceEngine,
-                                onSaveOptionalIntegrations = viewModel::saveOptionalIntegrations,
-                                onTestKeylessConnection = viewModel::testKeylessNetwork,
-                                onTestVoice = {
-                                    viewModel.speakText("Sistemas online, ${settings.userTitle}. Todos os motores do Raphael estão prontos.")
-                                },
-                                onOpenAndroidTtsSettings = viewModel::openAndroidTtsSettings,
-                                onSaveVoiceRssKey = viewModel::saveVoiceRssApiKey
-                            )
-                        }
-
-                        composable(RaphaelDestination.Chave.route) {
-                            ChaveScreen(
-                                settings = settings,
-                                isTesting = isTestingKeyless,
-                                testStatus = keylessStatus,
-                                isDiagnosing = isDiagnosingKeys,
-                                keyDiagnostics = keyDiagnostics,
-                                liveModels = liveModels,
-                                isLoadingModels = isLoadingModels,
-                                onBack = { navController.popBackStack() },
-                                onSelectProvider = viewModel::updateProvider,
-                                onSaveProviderKey = { type, key ->
-                                    viewModel.saveKeyAndSelectProvider(type, key, selectIfNotBlank = true)
-                                },
-                                onSaveProviderModel = viewModel::saveProviderModel,
-                                onRefreshLiveModels = viewModel::refreshLiveModels,
-                                onSaveWebSearchKey = viewModel::saveWebSearchKey,
-                                onTestActiveProvider = viewModel::testActiveProvider,
-                                onDiagnoseAllKeys = viewModel::runKeyDiagnostics,
-                                onOpenAiCatalog = { navigateTo(RaphaelDestination.AiHub) },
-                                canEditSpecializedKeys = creatorSecurityState.creatorVerified,
-                                onSaveSpecializedAgentKey = viewModel::saveSpecializedAgentKey,
-                                onRequestCreatorUnlock = { showCreatorUnlockDialog = true }
-                            )
-                        }
-
                         composable(RaphaelDestination.Offline.route) {
                             OfflineModeScreen(
                                 settings = settings,
@@ -678,7 +629,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                                 onTestOfflineSpeechOutput = {
                                     viewModel.speakText("Sistemas offline prontos, ${settings.userTitle}. Voz local operacional sem internet.")
                                 },
-                                onOpenOllamaSettings = { navigateTo(RaphaelDestination.AiHub) }
+                                onOpenOllamaSettings = { navigateRoute("oj_settings") }
                             )
                         }
 
@@ -825,7 +776,7 @@ private fun RaphaelAppShell(viewModel: RaphaelViewModel, ojViewModel: OpenJarvis
                                 onSetLocalCopyBlocked = viewModel::setLocalCopyBlocked,
                                 onRequestEssentialPermissions = requestEssentialPermissions,
                                 onPickMediaFolder = { mediaFolderPickerLauncher.launch(null) },
-                                onOpenOllamaSettings = { navigateTo(RaphaelDestination.AiHub) }
+                                onOpenOllamaSettings = { navigateRoute("oj_settings") }
                             )
                         }
 

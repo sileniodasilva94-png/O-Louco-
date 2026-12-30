@@ -31,6 +31,7 @@ class ElevenLabsVoiceManager(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     private var fallbackTts: TextToSpeech? = null
     @Volatile private var ttsReady = false
+    @Volatile private var pendingFallbackText: String? = null
 
     private fun ensureFallbackTts() {
         if (fallbackTts != null) return
@@ -38,6 +39,11 @@ class ElevenLabsVoiceManager(private val context: Context) {
             if (status == TextToSpeech.SUCCESS) {
                 fallbackTts?.language = Locale.forLanguageTag("pt-BR")
                 ttsReady = true
+                val pending = pendingFallbackText
+                pendingFallbackText = null
+                if (!pending.isNullOrBlank()) {
+                    fallbackTts?.speak(pending, TextToSpeech.QUEUE_FLUSH, null, "raphael_oj_fallback")
+                }
             }
         }
     }
@@ -192,9 +198,11 @@ class ElevenLabsVoiceManager(private val context: Context) {
     }
 
     fun speakFallback(text: String) {
-        ensureFallbackTts()
         if (ttsReady) {
             fallbackTts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "raphael_oj_fallback")
+        } else {
+            pendingFallbackText = text
+            ensureFallbackTts()
         }
     }
 

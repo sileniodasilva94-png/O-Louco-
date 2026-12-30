@@ -36,10 +36,11 @@ class RaphaelBackgroundTaskReceiver : BroadcastReceiver() {
                 val cfg = store.loadConfig()
                 val skills = store.loadSkills().filter { it.enabled }
 
-                val resultText = when {
+                val resultPair = when {
                     taskType == "DOWNLOAD" || OpenJarvisActionPlanner.isDownloadRequest(taskCommand) -> {
                         val url = OpenJarvisActionPlanner.extractFirstHttpsUrl(taskCommand) ?: taskCommand
-                        RaphaelUniversalDownloader.enqueueDownload(context, url).message
+                        val dl = RaphaelUniversalDownloader.enqueueDownload(context, url)
+                        dl.message to if (dl.success) "FEITO" else "ERRO"
                     }
                     else -> {
                         val plan = OpenJarvisActionPlanner.plan(
@@ -51,25 +52,32 @@ class RaphaelBackgroundTaskReceiver : BroadcastReceiver() {
                         )
                         val brain = OpenJarvisCloudBrain(context)
                         val reply = brain.ask(taskCommand, plan, cfg)
-                        reply.text
+                        reply.text to if (reply.success) "FEITO" else "ERRO"
                     }
                 }
+                val (resultText, status) = resultPair
 
                 // Update stored task queue status
                 if (taskId.isNotBlank()) {
                     val updated = store.loadTasks().map { t ->
-                        if (t.id == taskId) t.copy(status = "FEITO", result = resultText.take(240)) else t
+                        if (t.id == taskId) t.copy(status = status, result = resultText.take(240)) else t
                     }
                     store.saveTasks(updated)
                 }
 
                 postResultNotification(context, taskTitle, resultText.take(400))
             } catch (e: Exception) {
-                postResultNotification(
-                    context,
-                    "Falha: $taskTitle",
-                    e.message?.take(180) ?: "Não foi possível concluir em segundo plano."
-                )
+                val errMsg = e.message?.take(180) ?: "Não foi possível concluir em segundo plano."
+                if (taskId.isNotBlank()) {
+                    runCatching {
+                        val store = OpenJarvisStore(context)
+                        val updated = store.loadTasks().map { t ->
+                            if (t.id == taskId) t.copy(status = "ERRO", result = errMsg) else t
+                        }
+                        store.saveTasks(updated)
+                    }
+                }
+                postResultNotification(context, "Falha: $taskTitle", errMsg)
             } finally {
                 pending.finish()
             }
